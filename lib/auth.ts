@@ -56,7 +56,7 @@ export const getRoles = cache(async (): Promise<RoleRow[]> => {
 
 /**
  * The platform the signed-in user is limited to (user_platform(), migrations 0034/0043/0064):
- * 'android' | 'ios' | 'tradecast', or null = every platform (admins, QA, cross-platform staff).
+ * 'android' | 'ios' | 'tradecast' | 'web_tradecast' (0077), or null = every platform (admins, QA, cross-platform staff).
  */
 export const getUserPlatform = cache(async (): Promise<string | null> => {
   const supabase = await createClient();

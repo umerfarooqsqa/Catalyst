@@ -7,7 +7,7 @@ import type { Project, RoleLevel } from "@/lib/types/models";
 import { canAdminister, canSeeAutomation, canManageProjects } from "@/lib/permissions";
 import AndroidAppButton from "@/components/AndroidAppButton";
 import { forgetPushOnThisDevice } from "@/lib/push-client";
-import { isTradecast, seesMain, seesTradecast } from "@/lib/tradecast";
+import { isSeparateArea, isTradecast, isWebTradecast, seesMain, seesTradecast, seesWebTradecast } from "@/lib/tradecast";
 
 /* --- tiny inline icon set (16px, currentColor) --- */
 const I = {
@@ -53,7 +53,7 @@ export default function Sidebar({
   onCollapse,
 }: {
   projects: Pick<Project, "id" | "name" | "platform">[];
-  /** null = every platform; 'tradecast' = only the Tradecast area (0064) */
+  /** null = every platform; 'tradecast' / 'web_tradecast' = only that area (0064 / 0077) */
   userPlatform: string | null;
   level: RoleLevel;
   roleLabel: string;
@@ -63,13 +63,16 @@ export default function Sidebar({
 }) {
   const pathname = usePathname();
   const active = (href: string) =>
-    // /tradecast/library is its own link, so the Tradecast projects link matches only itself
-    pathname === href || (href !== "/tradecast" && pathname.startsWith(href + "/"));
-  // Tradecast is its own area (0064): its own section, never in the main project list
-  const mainProjects = projects.filter((p) => !isTradecast(p));
+    // the libraries are their own links, so each area's projects link matches only itself
+    pathname === href || (href !== "/tradecast" && href !== "/web-tradecast" && pathname.startsWith(href + "/"));
+  // Tradecast (0064) and Web Tradecast (0077) are their own areas: each its own section, never
+  // in the main project list
+  const mainProjects = projects.filter((p) => !isSeparateArea(p));
   const tradecastProjects = projects.filter(isTradecast);
+  const webTradecastProjects = projects.filter(isWebTradecast);
   const main = seesMain(userPlatform);
   const tradecast = seesTradecast(userPlatform);
+  const webTradecast = seesWebTradecast(userPlatform);
 
   const NavLink = ({
     href,
@@ -206,6 +209,36 @@ export default function Sidebar({
               <NavLink key={p.id} href={`/projects/${p.id}`} label={p.name} icon="signal" />
             ))}
             <NavLink href="/tradecast" label={tradecastProjects.length ? "All Tradecast projects" : "Tradecast projects"} />
+          </>
+        )}
+
+        {webTradecast && (
+          <>
+            <SectionLabel
+              action={
+                canManageProjects(level) && (
+                  <Link
+                    href="/web-tradecast?new=1"
+                    onClick={onNavigate}
+                    title="New Web Tradecast project"
+                    aria-label="New Web Tradecast project"
+                    className="-my-1 rounded-md px-1.5 text-base leading-none text-brand-fg hover:bg-white"
+                  >
+                    +
+                  </Link>
+                )
+              }
+            >
+              Web Tradecast
+            </SectionLabel>
+            <NavLink href="/web-tradecast/library" label="Web Tradecast Bug Library" icon="library" />
+            {webTradecastProjects.map((p) => (
+              <NavLink key={p.id} href={`/projects/${p.id}`} label={p.name} icon="signal" />
+            ))}
+            <NavLink
+              href="/web-tradecast"
+              label={webTradecastProjects.length ? "All Web Tradecast projects" : "Web Tradecast projects"}
+            />
           </>
         )}
 

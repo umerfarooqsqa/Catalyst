@@ -1201,7 +1201,7 @@ export type Database = {
       app_monitor_checks: {
         Row: {
           attempts: number
-          check: "play" | "vitals"
+          check: "play" | "vitals" | "crashlytics"
           claimed_at: string | null
           created_at: string
           last_error: string | null
@@ -1212,7 +1212,7 @@ export type Database = {
         }
         Insert: {
           attempts?: number
-          check: "play" | "vitals"
+          check: "play" | "vitals" | "crashlytics"
           claimed_at?: string | null
           created_at?: string
           last_error?: string | null
@@ -1223,7 +1223,7 @@ export type Database = {
         }
         Update: {
           attempts?: number
-          check?: "play" | "vitals"
+          check?: "play" | "vitals" | "crashlytics"
           claimed_at?: string | null
           created_at?: string
           last_error?: string | null
@@ -1257,6 +1257,8 @@ export type Database = {
           target_warn_days: number
           updated_at: string
           vitals_minutes: number
+          crashlytics_minutes: number
+          crashlytics_days: number
           wakelock_limit: number
         }
         Insert: {
@@ -1273,6 +1275,8 @@ export type Database = {
           target_warn_days?: number
           updated_at?: string
           vitals_minutes?: number
+          crashlytics_minutes?: number
+          crashlytics_days?: number
           wakelock_limit?: number
         }
         Update: {
@@ -1289,6 +1293,8 @@ export type Database = {
           target_warn_days?: number
           updated_at?: string
           vitals_minutes?: number
+          crashlytics_minutes?: number
+          crashlytics_days?: number
           wakelock_limit?: number
         }
         Relationships: [
@@ -1320,6 +1326,97 @@ export type Database = {
           note?: string | null
         }
         Relationships: [
+        ]
+      }
+      crashlytics_keys: {
+        Row: {
+          apps_checked_at: string | null
+          client_email: string
+          created_at: string
+          created_by: string | null
+          gcp_project: string | null
+          id: string
+          last_error: string | null
+          last_ok_at: string | null
+          name: string
+          vault_secret_id: string
+        }
+        Insert: {
+          apps_checked_at?: string | null
+          client_email: string
+          created_at?: string
+          created_by?: string | null
+          gcp_project?: string | null
+          id?: string
+          last_error?: string | null
+          last_ok_at?: string | null
+          name: string
+          vault_secret_id: string
+        }
+        Update: {
+          apps_checked_at?: string | null
+          client_email?: string
+          created_at?: string
+          created_by?: string | null
+          gcp_project?: string | null
+          id?: string
+          last_error?: string | null
+          last_ok_at?: string | null
+          name?: string
+          vault_secret_id?: string
+        }
+        Relationships: [
+        ]
+      }
+      crashlytics_apps: {
+        Row: {
+          app_id: string
+          bundle: string
+          display_name: string | null
+          firebase_project: string
+          key_id: string
+          platform: string
+          project_id: string | null
+          project_number: string
+          seen_at: string
+        }
+        Insert: {
+          app_id: string
+          bundle: string
+          display_name?: string | null
+          firebase_project: string
+          key_id: string
+          platform: string
+          project_id?: string | null
+          project_number: string
+          seen_at?: string
+        }
+        Update: {
+          app_id?: string
+          bundle?: string
+          display_name?: string | null
+          firebase_project?: string
+          key_id?: string
+          platform?: string
+          project_id?: string | null
+          project_number?: string
+          seen_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "crashlytics_apps_key_id_fkey"
+            columns: ["key_id"]
+            isOneToOne: false
+            referencedRelation: "crashlytics_keys"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "crashlytics_apps_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
         ]
       }
       play_keys: {
@@ -2151,6 +2248,10 @@ export type Database = {
       monitor_setting: { Args: { p_key: string }; Returns: string }
       app_monitor_kick: { Args: never; Returns: undefined }
       play_key_put: { Args: { p_name: string; p_key: Json }; Returns: string }
+      crashlytics_key_put: { Args: { p_name: string; p_key: Json }; Returns: string }
+      crashlytics_key_delete: { Args: { p_id: string }; Returns: undefined }
+      crashlytics_key_secret: { Args: { p_id: string }; Returns: Json }
+      crashlytics_match: { Args: never; Returns: undefined }
       play_key_delete: { Args: { p_id: string }; Returns: undefined }
       play_key_secret: { Args: { p_id: string }; Returns: Json }
       play_mail_setup: { Args: never; Returns: Json }

@@ -83,6 +83,7 @@ function RoleForm({
             <option value="android">Android only</option>
             <option value="ios">iOS only</option>
             <option value="tradecast">Tradecast only</option>
+            <option value="web_tradecast">Web Tradecast only</option>
           </Select>
         </FormRow>
 

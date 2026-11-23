@@ -23,19 +23,28 @@ import type {
   Severity,
 } from "@/lib/types/models";
 
-type Tab = "android" | "ios" | "unassigned" | "tradecast" | "j2f";
+type Tab = "android" | "ios" | "unassigned" | "tradecast" | "web_tradecast" | "j2f";
 const TAB_LABEL: Record<Tab, string> = {
   android: "Android",
   ios: "iOS",
   unassigned: "Generic Bugs",
   tradecast: "Tradecast",
+  web_tradecast: "Web Tradecast",
   j2f: "Java to Flutter",
 };
 /** base_page.collection of the "Java to Flutter" list (migration 0071). Its entries keep their source
  * project's platform; the platform tabs show only entries with no collection. */
 const J2F = "java_to_flutter";
-const EMPTY_COUNTS: Record<Tab, number> = { android: 0, ios: 0, unassigned: 0, tradecast: 0, j2f: 0 };
-type EntryPlatform = "android" | "ios" | "tradecast";
+const EMPTY_COUNTS: Record<Tab, number> = { android: 0, ios: 0, unassigned: 0, tradecast: 0, web_tradecast: 0, j2f: 0 };
+type EntryPlatform = "android" | "ios" | "tradecast" | "web_tradecast";
+/** The separate areas with a library of their own: Tradecast (0064) and Web Tradecast (0078). */
+type SeparateArea = "tradecast" | "web_tradecast";
+const isSeparateTab = (t: Tab): t is SeparateArea => t === "tradecast" || t === "web_tradecast";
+/** What each separate area's library says about itself (page subtitle / its tab's note). */
+const AREA_NOTE: Record<SeparateArea, string> = {
+  tradecast: "Tradecast's own bugs, kept apart from the Android and iOS libraries.",
+  web_tradecast: "Web Tradecast's own bugs, kept apart from the Android, iOS and Tradecast libraries.",
+};
 /** Platform picked for a new entry; "generic" = Generic Bugs (platform NULL). */
 type NewPlatform = EntryPlatform | "generic";
 const dbPlatform = (p: NewPlatform): EntryPlatform | null => (p === "generic" ? null : p);
@@ -50,7 +59,8 @@ function projectMatchesEntry(
   p: { platform: string | null },
   m: { platform: string | null },
 ): boolean {
-  return m.platform ? p.platform === m.platform : p.platform !== "tradecast";
+  // Generic Bugs are Android + iOS: never into Tradecast or Web Tradecast projects
+  return m.platform ? p.platform === m.platform : p.platform !== "tradecast" && p.platform !== "web_tradecast";
 }
 
 export default function MasterLibrary({
@@ -62,12 +72,14 @@ export default function MasterLibrary({
   userId,
   whatsappWaiting,
   showTradecast = false,
+  showWebTradecast = false,
 }: {
   /**
    * "tradecast": the Tradecast Bug Library (0064), one list of Tradecast entries, kept apart from
-   * the Android/iOS lists; its page passes only Tradecast projects. "main": Android / iOS / Generic Bugs.
+   * the Android/iOS lists; its page passes only Tradecast projects. "web_tradecast": the Web
+   * Tradecast Bug Library (0078), the same for Web Tradecast. "main": Android / iOS / Generic Bugs.
    */
-  area?: "main" | "tradecast";
+  area?: "main" | SeparateArea;
   initial: BasePageEntry[];
   categories: BugCategory[];
   projects: Pick<Project, "id" | "name" | "platform">[];
@@ -81,6 +93,8 @@ export default function MasterLibrary({
    * Tradecast projects, which the page then passes too.
    */
   showTradecast?: boolean;
+  /** Main library only: a Web Tradecast tab (0078) for people who can see Web Tradecast, as above. */
+  showWebTradecast?: boolean;
 }) {
   const router = useRouter();
   const supabase = createClient();
@@ -91,18 +105,21 @@ export default function MasterLibrary({
   const [rows, setRows] = useState(initial);
   // Android and iOS bugs are kept in separate lists; "unassigned" holds
   // entries nobody has classified yet (nothing is guessed).
-  const tradecastArea = area === "tradecast";
-  const tabs: Tab[] = tradecastArea
-    ? ["tradecast"]
-    : showTradecast
-      ? ["android", "ios", "unassigned", "j2f", "tradecast"]
-      : ["android", "ios", "unassigned", "j2f"];
-  const [tab, setTab] = useState<Tab>(tradecastArea ? "tradecast" : "android");
-  // the Tradecast list is open (its own page, or its tab here): new entries and imports go there
-  const onTradecast = tradecastArea || tab === "tradecast";
+  // a separate area's own library page (Tradecast, Web Tradecast): one list, no other tabs
+  const ownArea: SeparateArea | null = area === "main" ? null : area;
+  const tabs: Tab[] = ownArea
+    ? [ownArea]
+    : [
+        "android", "ios", "unassigned", "j2f",
+        ...(showTradecast ? (["tradecast"] as const) : []),
+        ...(showWebTradecast ? (["web_tradecast"] as const) : []),
+      ];
+  const [tab, setTab] = useState<Tab>(ownArea ?? "android");
+  // a separate area's list is open (its own page, or its tab here): new entries and imports go there
+  const fixedArea: SeparateArea | null = ownArea ?? (isSeparateTab(tab) ? tab : null);
   const [counts, setCounts] = useState<Record<Tab, number>>(EMPTY_COUNTS);
   const onJ2f = tab === "j2f";
-  const [np, setNp] = useState<NewPlatform>(tradecastArea ? "tradecast" : "android");
+  const [np, setNp] = useState<NewPlatform>(ownArea ?? "android");
   const [q, setQ] = useState("");
   const [fSeverity, setFSeverity] = useState("");
   const [fCategory, setFCategory] = useState("");
@@ -443,10 +460,10 @@ export default function MasterLibrary({
   return (
     <div>
       <PageHeader
-        title={tradecastArea ? "Tradecast Bug Library" : "Master Bug Library"}
+        title={ownArea ? `${TAB_LABEL[ownArea]} Bug Library` : "Master Bug Library"}
         subtitle={
-          tradecastArea
-            ? "Tradecast's own bugs, kept apart from the Android and iOS libraries. Pulling a bug into a Tradecast project copies it as a new, independent row — no live link back."
+          ownArea
+            ? `${AREA_NOTE[ownArea]} Pulling a bug into a ${TAB_LABEL[ownArea]} project copies it as a new, independent row — no live link back.`
             : "Shared across every project, kept separately for Android and iOS. Pulling a bug in copies it as a new, independent row — no live link back."
         }
         actions={
@@ -454,7 +471,7 @@ export default function MasterLibrary({
             <Button variant="secondary" onClick={doExport}>
               Export .xlsx
             </Button>
-            {canManage && !tradecastArea && whatsappWaiting !== null && (
+            {canManage && !ownArea && whatsappWaiting !== null && (
               <Button variant="secondary" onClick={() => setShowWhatsApp(true)}>
                 💬 WhatsApp from Grok
                 {whatsappWaiting > 0 && <Badge tone="amber">{whatsappWaiting}</Badge>}
@@ -483,7 +500,7 @@ export default function MasterLibrary({
         <ImportBugsDialog
           categories={categories}
           userId={userId}
-          fixedPlatform={onTradecast ? "tradecast" : undefined}
+          fixedPlatform={fixedArea ?? undefined}
           collection={onJ2f ? J2F : undefined}
           onClose={() => setShowImport(false)}
           onDone={(n) => {
@@ -553,9 +570,9 @@ export default function MasterLibrary({
               className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-xs"
             />
             <div className="grid gap-2 sm:grid-cols-5">
-              {onTradecast ? (
+              {fixedArea ? (
                 <span className="flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-2 text-sm text-slate-600">
-                  Tradecast
+                  {TAB_LABEL[fixedArea]}
                 </span>
               ) : (
                 <select
@@ -665,9 +682,10 @@ export default function MasterLibrary({
           own platform.
         </p>
       )}
-      {!tradecastArea && tab === "tradecast" && (
+      {!ownArea && fixedArea && (
         <p className="mb-3 rounded-md bg-violet-50 px-3 py-2 text-sm text-violet-800">
-          Tradecast&apos;s own bugs, the same list as the Tradecast Bug Library. They copy only into Tradecast projects.
+          {AREA_NOTE[fixedArea]} The same list as the {TAB_LABEL[fixedArea]} Bug Library. They copy only into{" "}
+          {TAB_LABEL[fixedArea]} projects.
         </p>
       )}
 
@@ -749,7 +767,7 @@ export default function MasterLibrary({
                     >
                       {SEVERITY_LABELS[m.severity]}
                     </Badge>
-                    <Badge tone={m.platform === "ios" ? "amber" : m.platform === "android" ? "green" : m.platform === "tradecast" ? "violet" : "slate"}>
+                    <Badge tone={m.platform === "ios" ? "amber" : m.platform === "android" ? "green" : m.platform === "tradecast" ? "violet" : m.platform === "web_tradecast" ? "blue" : "slate"}>
                       {m.platform ? TAB_LABEL[m.platform as Tab] : TAB_LABEL.unassigned}
                     </Badge>
                     {canManage ? (
@@ -846,7 +864,8 @@ export default function MasterLibrary({
                       </button>
                     </div>
                   )}
-                  {canManage && m.platform && m.platform !== "tradecast" && (
+                  {/* the other phone platform: Tradecast / Web Tradecast entries have none */}
+                  {canManage && (m.platform === "android" || m.platform === "ios") && (
                     <button
                       onClick={() => copyToPlatform(m, other(m.platform as "android" | "ios"))}
                       className="text-xs text-brand-fg hover:underline"

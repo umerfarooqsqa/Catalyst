@@ -22,7 +22,7 @@ export default function AppShell({
 }: {
   userId: string;
   projects: Pick<Project, "id" | "name" | "platform">[];
-  /** null = every platform; 'tradecast' = only the Tradecast area (0064) */
+  /** null = every platform; 'tradecast' / 'web_tradecast' = only that area (0064 / 0077) */
   userPlatform: string | null;
   level: RoleLevel;
   roleLabel: string;

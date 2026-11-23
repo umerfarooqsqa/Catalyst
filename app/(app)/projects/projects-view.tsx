@@ -8,21 +8,29 @@ import { canManageProjects, canAdminister } from "@/lib/permissions";
 import { fmtDate } from "@/lib/format";
 import NewProjectForm from "./new-project-form";
 import DeleteProjectButton from "@/components/DeleteProjectButton";
-import { TRADECAST, seesMain, seesTradecast } from "@/lib/tradecast";
+import { SEPARATE_AREAS, TRADECAST, WEB_TRADECAST, areaHome, seesMain, seesTradecast, seesWebTradecast } from "@/lib/tradecast";
 
 /**
- * The projects list. Tradecast is its own area (0064): /projects lists the Android/iOS (and
- * unset) projects, /tradecast lists Tradecast's, each with its own "+ New project". Someone who
- * can't see an area is sent to the one they can.
+ * The projects list. Tradecast (0064) and Web Tradecast (0077) are their own areas: /projects
+ * lists the Android/iOS (and unset) projects, /tradecast and /web-tradecast list theirs, each
+ * with its own "+ New project". Someone who can't see an area is sent to the one they can.
  */
-export default async function ProjectsView({ area }: { area: "main" | "tradecast" }) {
+const AREA = {
+  tradecast: { platform: TRADECAST, name: "Tradecast", sees: seesTradecast,
+    subtitle: "Tradecast's own projects, kept apart from the Android and iOS apps. Its bugs go to the Tradecast Bug Library." },
+  web_tradecast: { platform: WEB_TRADECAST, name: "Web Tradecast", sees: seesWebTradecast,
+    subtitle: "Web Tradecast's own projects, kept apart from the Android, iOS and Tradecast ones. Its bugs go to the Web Tradecast Bug Library." },
+} as const;
+
+export default async function ProjectsView({ area }: { area: "main" | keyof typeof AREA }) {
   const [{ level }, userPlatform] = await Promise.all([requireProfile(), getUserPlatform()]);
-  if (area === "main" && !seesMain(userPlatform)) redirect("/tradecast");
-  if (area === "tradecast" && !seesTradecast(userPlatform)) redirect("/projects");
+  const own = area === "main" ? null : AREA[area];
+  if (!own && !seesMain(userPlatform)) redirect(areaHome(userPlatform));
+  if (own && !own.sees(userPlatform)) redirect(areaHome(userPlatform));
   const supabase = await createClient();
 
   let q = supabase.from("projects").select("id, name, description, created_at").order("name");
-  q = area === "tradecast" ? q.eq("platform", TRADECAST) : q.or(`platform.is.null,platform.neq.${TRADECAST}`);
+  q = own ? q.eq("platform", own.platform) : q.or(`platform.is.null,platform.not.in.(${SEPARATE_AREAS.join(",")})`);
   const { data: projects } = await q;
 
   const { data: bugRows } = projects?.length
@@ -45,12 +53,8 @@ export default async function ProjectsView({ area }: { area: "main" | "tradecast
   return (
     <div>
       <PageHeader
-        title={area === "tradecast" ? "Tradecast projects" : "Projects"}
-        subtitle={
-          area === "tradecast"
-            ? "Tradecast's own projects, kept apart from the Android and iOS apps. Its bugs go to the Tradecast Bug Library."
-            : "One row per app being tested."
-        }
+        title={own ? `${own.name} projects` : "Projects"}
+        subtitle={own ? own.subtitle : "One row per app being tested."}
         actions={
           canManage && area === "main" ? (
             <LinkButton href="/import/whatsapp" title="Import bugs and tasks from Grok's WhatsApp sheet">
@@ -63,13 +67,13 @@ export default async function ProjectsView({ area }: { area: "main" | "tradecast
       {canManage && (
         <div className="mb-4">
           <Suspense>
-            <NewProjectForm platform={area === "tradecast" ? TRADECAST : undefined} />
+            <NewProjectForm platform={own?.platform} />
           </Suspense>
         </div>
       )}
 
       {!projects || projects.length === 0 ? (
-        <EmptyState title={area === "tradecast" ? "No Tradecast projects yet" : "No projects yet"}>
+        <EmptyState title={own ? `No ${own.name} projects yet` : "No projects yet"}>
           {canManage
             ? "Use “+ New project” above to add the first one."
             : "A QA or Admin user needs to create a project."}

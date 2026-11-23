@@ -10,6 +10,8 @@
  *      D. a new crash or ANR in the live build, hitting enough users;
  *  - new_crashes (own tab since 2026-10-28, asked by the user; still emailed): D. a new crash or
  *    ANR in the live build, hitting enough users;
+ *  - crashlytics (own tab since 2026-11-20, asked by the user; emailed, filed as bugs, 0075): a crash
+ *    or ANR from Firebase Crashlytics new in the version QA is testing or the live one (0073);
  *  - rates (own tab since 2026-10-28, asked by the user; still emailed): C. crash or ANR rate
  *    over Google's limit, overall or on a phone model;
  *  - live_bugs (own tab since 2026-10-28, asked by the user; still emailed): F. critical bugs
@@ -24,12 +26,13 @@
  */
 import { androidName } from "@/lib/monitor/rules";
 
-export type WarningLevel = "critical" | "new_crashes" | "rates" | "live_bugs" | "not_critical" | "negligible";
+export type WarningLevel = "critical" | "new_crashes" | "crashlytics" | "rates" | "live_bugs" | "not_critical" | "negligible";
 
 /** emailDefault: emailed (and belled) until the person switches it (0063 app_warning_emails_on). */
 export const LEVELS: { key: WarningLevel; label: string; hint: string; emailDefault: boolean }[] = [
   { key: "critical", label: "Critical", hint: "App suspended or Play policy, target API compliance.", emailDefault: true },
   { key: "new_crashes", label: "New crashes in live build", hint: "A crash or ANR first seen in the build users have now, hitting enough of them (Android vitals).", emailDefault: true },
+  { key: "crashlytics", label: "Firebase Crashlytics", hint: "A crash or ANR from Firebase Crashlytics first seen in the version QA is testing (any user) or in the live version (enough users), or one that came back. Non-fatal errors are under Not critical.", emailDefault: true },
   { key: "rates", label: "Crash & ANR rates", hint: "Crash or ANR rate over Google's limit, overall or on a phone model (Android vitals, last 28 days).", emailDefault: true },
   { key: "live_bugs", label: "Critical bugs on live", hint: "Critical bugs logged in catalyst that are still open on the version users have now.", emailDefault: true },
   { key: "not_critical", label: "Not critical", hint: "Getting close, or worth a look.", emailDefault: false },
@@ -59,6 +62,8 @@ export function warningLevel(w: { severity: string; active: boolean; source: str
   if (CHECKER_KINDS.has(w.kind)) return "negligible";
   if (w.kind === "critical_bugs_live") return "live_bugs";
   if (RATE_KINDS.has(w.kind) && isEmailedKind(w.kind, w.severity)) return "rates";
+  // SQL twin: app_warning_category (0075)
+  if (w.kind === "new_crash" && w.source === "crashlytics" && isEmailedKind(w.kind, w.severity)) return "crashlytics";
   if (w.kind === "new_crash" && isEmailedKind(w.kind, w.severity)) return "new_crashes";
   return isEmailedKind(w.kind, w.severity) ? "critical" : "not_critical";
 }
@@ -81,14 +86,31 @@ const DATA_LABELS: Record<string, string> = {
   count: "Count",
   date: "Email date",
   from_address: "From",
+  error_type: "Type",
+  events: "Events",
+  users: "Users affected",
+  first_seen_version: "First seen in",
+  last_seen_version: "Last seen in",
+  issue_id: "Crashlytics issue",
+  crashlytics_first_seen: "Posted on Crashlytics",
+  crashlytics_last_seen: "Latest crash on Crashlytics",
 };
+
+/** Facts that are timestamps: the card shows them in the viewer's time zone (LocalTime). */
+const TIME_KEYS = new Set(["crashlytics_first_seen", "crashlytics_last_seen"]);
+
+/** When Crashlytics first recorded the issue (data.crashlytics_first_seen), or null. */
+export function crashlyticsPosted(data: unknown): string | null {
+  const v = data && typeof data === "object" ? (data as Record<string, unknown>).crashlytics_first_seen : null;
+  return typeof v === "string" && !Number.isNaN(new Date(v).getTime()) ? v : null;
+}
 
 const pct = (x: number) => `${(x * 100).toFixed(x < 0.001 ? 3 : 2)}%`;
 
 /** The warning's stored facts as label/value rows, in a readable form. Unknown keys are kept. */
-export function warningFacts(data: unknown): { label: string; value: string }[] {
+export function warningFacts(data: unknown): { label: string; value: string; time?: boolean }[] {
   if (!data || typeof data !== "object" || Array.isArray(data)) return [];
-  const rows: { label: string; value: string }[] = [];
+  const rows: { label: string; value: string; time?: boolean }[] = [];
   for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
     if (v === null || v === undefined || v === "") continue;
     // a mail's sender is stored as "from", which elsewhere means a deadline date
@@ -98,7 +120,11 @@ export function warningFacts(data: unknown): { label: string; value: string }[] 
     else if ((key === "target" || key === "required") && typeof v === "number") value = androidName(v);
     else if (typeof v === "object") value = JSON.stringify(v);
     else value = String(v);
-    rows.push({ label: DATA_LABELS[key] ?? key.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()), value });
+    rows.push({
+      label: DATA_LABELS[key] ?? key.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()),
+      value,
+      ...(TIME_KEYS.has(key) ? { time: true } : {}),
+    });
   }
   return rows;
 }

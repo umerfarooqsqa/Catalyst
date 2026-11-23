@@ -5,6 +5,8 @@ import LocalTime from "@/components/LocalTime";
 import {
   AssignMail,
   ConfigForm,
+  CrashlyticsKeyUpload,
+  DeleteCrashlyticsKeyButton,
   DeleteKeyButton,
   DeleteRuleButton,
   KeyUpload,
@@ -82,13 +84,15 @@ export default async function GooglePlayAdminPage() {
     { data: projects },
     { data: liveBuilds },
     { data: builds },
+    { data: fbKeys },
+    { data: fbApps },
   ] = await Promise.all([
     supabase.from("app_monitor_config").select("*").maybeSingle(),
     supabase.from("play_keys").select("id, name, client_email, gcp_project, apps_checked_at, last_ok_at, last_error").order("name"),
     supabase.from("play_key_apps").select("key_id, package"),
     supabase
       .from("app_monitor_checks")
-      .select("project_id, check, next_due_at, last_ok_at, last_error, projects(name, android_package, added_from_play)")
+      .select("project_id, check, next_due_at, last_ok_at, last_error, projects(name, platform, android_package, ios_bundle_id, added_from_play)")
       .order("project_id"),
     supabase.from("target_api_rules").select("*").order("effective_date"),
     supabase.from("play_emails").select("id, received_at, sender, subject, project_id, warning_id, projects(name)").order("created_at", { ascending: false }).limit(30),
@@ -101,6 +105,11 @@ export default async function GooglePlayAdminPage() {
     supabase.from("projects").select("id, name").eq("platform", "android").order("name"),
     supabase.from("play_versions").select("project_id, live_version, live_code"),
     supabase.from("play_builds").select("package, version_code, target_sdk, error"),
+    supabase.from("crashlytics_keys").select("id, name, client_email, gcp_project, apps_checked_at, last_ok_at, last_error").order("name"),
+    supabase
+      .from("crashlytics_apps")
+      .select("app_id, key_id, firebase_project, platform, bundle, display_name, project_id, projects(name)")
+      .order("bundle"),
   ]);
   // who gets the cards, bells and emails: the App health role category (migration 0058)
   const { data: members } = await supabase.from("profiles").select("full_name").contains("skills", ["app_health"]).order("full_name");
@@ -118,14 +127,17 @@ export default async function GooglePlayAdminPage() {
   const appsOfKey = (id: string) => (keyApps ?? []).filter((a) => a.key_id === id).length;
   const keyOfPackage = (pkg: string | null | undefined) =>
     (keyApps ?? []).filter((a) => a.package === pkg).map((a) => keyName.get(a.key_id)).join(", ");
-  const apps = new Map<string, { name: string; pkg: string | null; fromPlay: boolean; play?: (typeof checks & object)[number]; vitals?: (typeof checks & object)[number] }>();
+  type CheckRow = (typeof checks & object)[number];
+  const apps = new Map<string, { name: string; pkg: string | null; ios: boolean; fromPlay: boolean; play?: CheckRow; vitals?: CheckRow; crashlytics?: CheckRow }>();
   for (const c of checks ?? []) {
+    const ios = c.projects?.platform === "ios";
     const row = apps.get(c.project_id) ?? {
       name: c.projects?.name ?? "?",
-      pkg: c.projects?.android_package ?? null,
+      pkg: (ios ? c.projects?.ios_bundle_id : c.projects?.android_package) ?? null,
+      ios,
       fromPlay: !!c.projects?.added_from_play,
     };
-    row[c.check as "play" | "vitals"] = c;
+    row[c.check as "play" | "vitals" | "crashlytics"] = c;
     apps.set(c.project_id, row);
   }
   // the live build and its target SDK as read from Play (migration 0059)
@@ -255,6 +267,7 @@ export default async function GooglePlayAdminPage() {
                 <th className={th}>Live on Play</th>
                 <th className={th}>Play, target API, portal</th>
                 <th className={th}>Android vitals</th>
+                <th className={th}>Crashlytics</th>
               </tr>
             </thead>
             <tbody>
@@ -269,10 +282,13 @@ export default async function GooglePlayAdminPage() {
                       <div className="text-slate-400">{a.pkg}</div>
                       {a.fromPlay ? <Badge tone="slate">added from Play</Badge> : null}
                     </td>
-                    <td className={td}>{keyOfPackage(a.pkg) || <span className="text-slate-400">none yet</span>}</td>
-                    <td className={td}>{liveOf(id, a.pkg)}</td>
+                    <td className={td}>
+                      {a.ios ? <span className="text-slate-400">iOS</span> : keyOfPackage(a.pkg) || <span className="text-slate-400">none yet</span>}
+                    </td>
+                    <td className={td}>{a.ios ? <span className="text-slate-400">—</span> : liveOf(id, a.pkg)}</td>
                     <td className={td}>{status(a.play)}</td>
                     <td className={td}>{status(a.vitals)}</td>
+                    <td className={td}>{status(a.crashlytics)}</td>
                   </tr>
                 ))}
             </tbody>
@@ -284,6 +300,111 @@ export default async function GooglePlayAdminPage() {
           from Play&apos;s copy of the live build; apps uploaded as plain APKs can&apos;t be read and show &quot;target SDK
           unknown&quot;.
         </p>
+      </Card>
+
+      <div id="crashlytics" />
+      <Card className="p-4">
+        <h2 className="mb-1 text-sm font-semibold text-slate-700">Firebase Crashlytics</h2>
+        <p className="mb-3 text-xs text-slate-600">
+          Every {config.crashlytics_minutes} minutes each linked app&apos;s Crashlytics issues from the last {config.crashlytics_days} days
+          are read. A <b>crash or ANR first seen in the version QA is testing</b>, or in the live version with at least{" "}
+          {config.new_crash_min_users} users, becomes a card in My Queue&apos;s &quot;New crashes&quot; tab and a critical bug in the
+          project (App health). Non-fatal errors new in those versions are listed under Not critical only.
+        </p>
+        <details className="mb-3 text-xs text-slate-600">
+          <summary className="cursor-pointer font-medium text-slate-700">Setting up a key (needs an Owner of the Firebase project)</summary>
+          <ol className="mt-2 list-decimal space-y-1 pl-5">
+            <li>
+              Google Cloud console → the Firebase project → IAM &amp; Admin → Service accounts → <b>Create service account</b> (e.g.
+              &quot;catalyst-crashlytics&quot;).
+            </li>
+            <li>
+              Give it the role <b>Firebase Crashlytics Viewer</b> (read-only). For apps in other Firebase projects, add the same
+              service account there in IAM with the same role.
+            </li>
+            <li>
+              APIs &amp; Services → enable <b>Firebase Crashlytics API</b> and <b>Firebase Management API</b> in the service
+              account&apos;s project.
+            </li>
+            <li>The service account → Keys → Add key → JSON, and upload that file here.</li>
+          </ol>
+          <p className="mt-2">
+            Apps are linked by package (Android, project Settings) or bundle id (iOS). Google publishes no official read API for
+            Crashlytics; this uses the one Firebase&apos;s own CLI uses, so if Google changes it the check shows the error here.
+          </p>
+        </details>
+        <CrashlyticsKeyUpload />
+        {(fbKeys ?? []).length ? (
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr>
+                  <th className={th}>Name</th>
+                  <th className={th}>Service account</th>
+                  <th className={th}>Firebase apps</th>
+                  <th className={th}>Last OK</th>
+                  <th className={th}>Problem</th>
+                  <th className={th} />
+                </tr>
+              </thead>
+              <tbody>
+                {(fbKeys ?? []).map((k) => (
+                  <tr key={k.id} className="border-t border-grid-line">
+                    <td className={td}>{k.name}</td>
+                    <td className={td}>
+                      {k.client_email}
+                      <div className="text-slate-400">{k.gcp_project}</div>
+                    </td>
+                    <td className={td}>
+                      {k.apps_checked_at ? (fbApps ?? []).filter((x) => x.key_id === k.id).length : <span className="text-slate-400">not listed yet</span>}
+                    </td>
+                    <td className={td}>{k.last_ok_at ? <LocalTime value={k.last_ok_at} /> : "—"}</td>
+                    <td className={`${td} text-red-600`}>{k.last_error}</td>
+                    <td className={td}>
+                      <DeleteCrashlyticsKeyButton id={k.id} name={k.name} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+        {(fbApps ?? []).length ? (
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr>
+                  <th className={th}>Firebase app</th>
+                  <th className={th}>Package / bundle id</th>
+                  <th className={th}>Firebase project</th>
+                  <th className={th}>Catalyst project</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(fbApps ?? []).map((x) => (
+                  <tr key={x.app_id} className="border-t border-grid-line">
+                    <td className={td}>
+                      {x.display_name ?? "—"} <Badge tone="slate">{x.platform === "ios" ? "iOS" : "Android"}</Badge>
+                    </td>
+                    <td className={td}>{x.bundle}</td>
+                    <td className={td}>{x.firebase_project}</td>
+                    <td className={td}>
+                      {x.project_id ? (
+                        <Link href={`/projects/${x.project_id}/settings`} className="text-brand-fg hover:underline">
+                          {x.projects?.name ?? "project"}
+                        </Link>
+                      ) : (
+                        <span className="text-amber-700">
+                          no {x.platform === "ios" ? "iOS" : "Android"} project with this {x.platform === "ios" ? "bundle id" : "package"}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
       </Card>
 
       <Card className="p-4">

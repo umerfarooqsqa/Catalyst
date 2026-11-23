@@ -78,8 +78,8 @@ export default function ImportBugsDialog({
 }: {
   categories: BugCategory[];
   userId: string;
-  /** "tradecast": importing into the Tradecast Bug Library (0064); no list to choose */
-  fixedPlatform?: "tradecast";
+  /** "tradecast" / "web_tradecast": importing into that area's Bug Library (0064 / 0078); no list to choose */
+  fixedPlatform?: "tradecast" | "web_tradecast";
   /** Import into a list of its own (base_page.collection, e.g. "java_to_flutter", migration 0071). */
   collection?: string;
   onClose: () => void;
@@ -103,7 +103,7 @@ export default function ImportBugsDialog({
   const [existing, setExisting] = useState<{ id: string; title: string }[]>([]);
   const [skipDupes, setSkipDupes] = useState(true);
   // The Master Library is split by platform; an import goes into one list.
-  const [platform, setPlatform] = useState<"android" | "ios" | "tradecast" | "generic">(fixedPlatform ?? "android");
+  const [platform, setPlatform] = useState<"android" | "ios" | "tradecast" | "web_tradecast" | "generic">(fixedPlatform ?? "android");
 
   // Pull every master-library title once so the preview can be scanned for
   // rows that duplicate an entry already in the sheet.
@@ -271,7 +271,7 @@ export default function ImportBugsDialog({
         <div className="space-y-4 p-4">
           {fixedPlatform ? (
             <p className="text-[13px] text-slate-600">
-              Import into the <b>Tradecast</b> Bug Library
+              Import into the <b>{fixedPlatform === "web_tradecast" ? "Web Tradecast" : "Tradecast"}</b> Bug Library
             </p>
           ) : (
           <label className="flex items-center gap-2 text-[13px] text-slate-600">

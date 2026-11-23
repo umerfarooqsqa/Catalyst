@@ -14,10 +14,12 @@ export type ServiceAccountKey = {
   project_id?: string;
 };
 
-const SCOPES = [
+const PLAY_SCOPES = [
   "https://www.googleapis.com/auth/androidpublisher",
   "https://www.googleapis.com/auth/playdeveloperreporting",
 ].join(" ");
+/** Firebase Management + Crashlytics (migration 0073): cloud-platform, read-only by the key's IAM role. */
+export const FIREBASE_SCOPES = "https://www.googleapis.com/auth/cloud-platform";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const tokens = new Map<string, { token: string; expires: number }>();
 
@@ -39,10 +41,10 @@ const b64url = (bytes: ArrayBuffer | Uint8Array) =>
     .replace(/=+$/, "");
 const b64urlText = (s: string) => b64url(new TextEncoder().encode(s));
 
-async function signJwt(key: ServiceAccountKey): Promise<string> {
+async function signJwt(key: ServiceAccountKey, scope: string): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: "RS256", typ: "JWT", ...(key.private_key_id ? { kid: key.private_key_id } : {}) };
-  const claims = { iss: key.client_email, scope: SCOPES, aud: TOKEN_URL, iat: now, exp: now + 3600 };
+  const claims = { iss: key.client_email, scope, aud: TOKEN_URL, iat: now, exp: now + 3600 };
   const input = `${b64urlText(JSON.stringify(header))}.${b64urlText(JSON.stringify(claims))}`;
   const pem = key.private_key.replace(/-----(BEGIN|END) PRIVATE KEY-----/g, "").replace(/\s+/g, "");
   const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
@@ -57,15 +59,16 @@ async function signJwt(key: ServiceAccountKey): Promise<string> {
   return `${input}.${b64url(sig)}`;
 }
 
-export async function accessToken(key: ServiceAccountKey): Promise<string> {
-  const cached = tokens.get(key.client_email);
+export async function accessToken(key: ServiceAccountKey, scope: string = PLAY_SCOPES): Promise<string> {
+  const cacheKey = `${key.client_email} ${scope}`;
+  const cached = tokens.get(cacheKey);
   if (cached && cached.expires > Date.now()) return cached.token;
   const res = await fetch(TOKEN_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion: await signJwt(key),
+      assertion: await signJwt(key, scope),
     }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -73,7 +76,7 @@ export async function accessToken(key: ServiceAccountKey): Promise<string> {
   if (!res.ok || !data.access_token) {
     throw new GoogleError(`Google refused the key: ${data.error_description ?? data.error ?? res.status}`, res.status, "AUTH");
   }
-  tokens.set(key.client_email, { token: data.access_token, expires: Date.now() + 55 * 60_000 });
+  tokens.set(cacheKey, { token: data.access_token, expires: Date.now() + 55 * 60_000 });
   return data.access_token;
 }
 

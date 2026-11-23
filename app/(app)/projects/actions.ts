@@ -14,8 +14,10 @@ export async function createProject(formData: FormData) {
   const name = String(formData.get("name") || "").trim();
   const description = String(formData.get("description") || "").trim() || null;
   if (!name) throw new Error("Name is required");
-  // only the Tradecast list sends one (0064); Android/iOS is set later on Settings, as before
-  const platform = String(formData.get("platform") || "") === "tradecast" ? "tradecast" : null;
+  // only the Tradecast (0064) and Web Tradecast (0077) lists send one; Android/iOS is set later
+  // on Settings, as before
+  const sent = String(formData.get("platform") || "");
+  const platform = sent === "tradecast" || sent === "web_tradecast" ? sent : null;
 
   const supabase = await createClient();
   const { data, error } = await supabase
@@ -104,8 +106,8 @@ export async function updateProjectPlatform(formData: FormData) {
   if (!canAdminister(level)) throw new Error("Not authorized");
   const project_id = String(formData.get("project_id"));
   const platform = String(formData.get("platform") || "");
-  if (platform !== "android" && platform !== "ios" && platform !== "tradecast")
-    throw new Error("Choose Android, iOS or Tradecast.");
+  if (!["android", "ios", "tradecast", "web_tradecast"].includes(platform))
+    throw new Error("Choose Android, iOS, Tradecast or Web Tradecast.");
 
   const supabase = await createClient();
   const { data: project, error: readErr } = await supabase

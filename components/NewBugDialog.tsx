@@ -40,10 +40,11 @@ type Props = {
 /**
  * Which Bug Library entries to suggest for a project of this platform: its own list plus
  * unassigned ones (old Android/iOS entries nobody classified). A Tradecast project (0064) gets
- * the Tradecast list only; a project with no platform gets every list.
+ * the Tradecast list only, a Web Tradecast project (0078) the Web Tradecast list only; a project
+ * with no platform gets every list.
  */
 function libraryFilter(platform: string | null): string {
-  if (platform === "tradecast") return "platform.eq.tradecast";
+  if (platform === "tradecast" || platform === "web_tradecast") return `platform.eq.${platform}`;
   return platform ? `platform.eq.${platform},platform.is.null` : "platform.not.is.null,platform.is.null";
 }
 

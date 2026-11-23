@@ -4,9 +4,11 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Input, Select } from "@/components/ui";
 import {
+  addCrashlyticsKeys,
   addPlayKeys,
   addTargetRule,
   assignPlayMail,
+  deleteCrashlyticsKey,
   deletePlayKey,
   deleteTargetRule,
   runChecksNow,
@@ -74,6 +76,54 @@ export function KeyUpload() {
   );
 }
 
+export function CrashlyticsKeyUpload() {
+  const a = useAction();
+  async function onFiles(list: FileList | null) {
+    if (!list?.length) return;
+    const files = await Promise.all([...list].map(async (f) => ({ name: f.name, text: await f.text() })));
+    await a.run(async () => {
+      const res = await addCrashlyticsKeys(files);
+      a.setMsg(res.added.length ? `Added or replaced: ${res.added.join(", ")}. Its Firebase apps are listed within a few minutes.` : null);
+      if (res.errors.length) return { error: res.errors.join(" · ") };
+    });
+  }
+  return (
+    <div>
+      <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700 hover:bg-slate-100">
+        <input
+          type="file"
+          accept=".json,application/json"
+          multiple
+          className="hidden"
+          disabled={a.busy}
+          onChange={(e) => onFiles(e.target.files)}
+        />
+        {a.busy ? "Uploading…" : "Upload Firebase key JSON…"}
+      </label>
+      <p className="mt-1 text-xs text-slate-500">
+        Stored encrypted in Supabase Vault and never shown again. Uploading a key for the same service account replaces it.
+      </p>
+      <Note msg={a.msg} err={a.err} />
+    </div>
+  );
+}
+
+export function DeleteCrashlyticsKeyButton({ id, name }: { id: string; name: string }) {
+  const a = useAction();
+  return (
+    <span>
+      <button
+        className="text-xs text-red-600 hover:underline disabled:opacity-50"
+        disabled={a.busy}
+        onClick={() => confirm(`Remove Crashlytics key ${name}? Its apps stop being checked.`) && a.run(() => deleteCrashlyticsKey(id))}
+      >
+        Remove
+      </button>
+      <Note msg={null} err={a.err} />
+    </span>
+  );
+}
+
 export function DeleteKeyButton({ id, name }: { id: string; name: string }) {
   const a = useAction();
   return (
@@ -122,6 +172,8 @@ const FIELDS: { key: string; label: string; pct?: boolean }[] = [
   { key: "vitals_minutes", label: "Vitals check every (minutes)" },
   { key: "stale_minutes", label: "'Checks have stopped' after the check's interval + (minutes)" },
   { key: "target_warn_days", label: "Target API warning (days before)" },
+  { key: "crashlytics_minutes", label: "Crashlytics check every (minutes)" },
+  { key: "crashlytics_days", label: "Crashlytics issues from the last (days)" },
 ];
 
 export function ConfigForm({ config }: { config: Config }) {

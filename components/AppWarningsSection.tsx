@@ -5,7 +5,7 @@ import Link from "next/link";
 import LocalTime from "@/components/LocalTime";
 import { Badge, cx } from "@/components/ui";
 import { WarningCloseAction } from "@/components/QueueActions";
-import { LEVELS, warningFacts, type WarningLevel } from "@/lib/monitor/levels";
+import { crashlyticsPosted, LEVELS, warningFacts, type WarningLevel } from "@/lib/monitor/levels";
 import { androidName } from "@/lib/monitor/rules";
 import { createClient } from "@/lib/supabase/client";
 
@@ -50,6 +50,7 @@ export type AppWarningItem = {
 const WARNING_SOURCE: Record<string, string> = {
   releases: "Play release",
   vitals: "Android vitals",
+  crashlytics: "Crashlytics",
   target_api: "Target API",
   portal: "Portal",
   play_email: "Play email",
@@ -61,6 +62,7 @@ const sourceLabel = (s: string) => WARNING_SOURCE[s] ?? (s.startsWith("monitor_s
 const TONE: Record<WarningLevel, { card: string; tab: string; count: string }> = {
   critical: { card: "border-red-300 bg-red-50", tab: "border-red-500 text-red-700", count: "bg-red-600 text-white" },
   new_crashes: { card: "border-fuchsia-300 bg-fuchsia-50", tab: "border-fuchsia-500 text-fuchsia-700", count: "bg-fuchsia-600 text-white" },
+  crashlytics: { card: "border-violet-300 bg-violet-50", tab: "border-violet-500 text-violet-700", count: "bg-violet-600 text-white" },
   rates: { card: "border-orange-300 bg-orange-50", tab: "border-orange-500 text-orange-700", count: "bg-orange-600 text-white" },
   live_bugs: { card: "border-rose-300 bg-rose-50", tab: "border-rose-500 text-rose-700", count: "bg-rose-600 text-white" },
   not_critical: { card: "border-amber-300 bg-amber-50", tab: "border-amber-500 text-amber-800", count: "bg-amber-500 text-white" },
@@ -84,6 +86,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 function WarningCard({ w, app, open, onToggle }: { w: AppWarningItem; app: AppVersions | undefined; open: boolean; onToggle: () => void }) {
   const facts = warningFacts(w.data);
+  const posted = crashlyticsPosted(w.data);
   // a Critical card opens the bug it was filed as (0065); its fix link (Play Console, Gmail) stays
   const href = w.bug ? `/bugs/${w.bug.id}` : (w.action_url ?? `/projects/${w.project_id}`);
   const external = /^https?:/.test(href);
@@ -108,6 +111,11 @@ function WarningCard({ w, app, open, onToggle }: { w: AppWarningItem; app: AppVe
         <span className={cx("font-medium leading-snug text-slate-800 hover:text-brand-fg", !open && "line-clamp-3")}>{w.title}</span>
       </button>
       <p className="mt-1 truncate text-xs text-slate-500">{app?.name}</p>
+      {posted ? (
+        <p className="mt-0.5 text-xs text-slate-600">
+          Posted on Crashlytics <LocalTime value={posted} className="font-medium text-slate-800" />
+        </p>
+      ) : null}
       {w.detail ? <p className={cx("mt-1 whitespace-pre-line text-xs text-slate-600", !open && "line-clamp-2")}>{w.detail}</p> : null}
       {w.bugs?.length ? (
         <ul className="mt-2 space-y-1 text-xs">
@@ -159,7 +167,7 @@ function WarningCard({ w, app, open, onToggle }: { w: AppWarningItem; app: AppVe
               <h4 className="mb-1 font-semibold text-slate-700">This warning</h4>
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
                 {facts.map((f) => (
-                  <Row key={f.label} label={f.label}>{f.value}</Row>
+                  <Row key={f.label} label={f.label}>{f.time ? <LocalTime value={f.value} /> : f.value}</Row>
                 ))}
               </dl>
             </section>
@@ -292,7 +300,14 @@ export default function AppWarningsSection({
       else n.add(id);
       return n;
     });
+  // Crashlytics cards in the order Crashlytics recorded them, newest first (cards without a time
+  // yet last); the other tabs keep the page's order (by app)
+  const postedAt = (w: AppWarningItem) => {
+    const p = crashlyticsPosted(w.data);
+    return p ? new Date(p).getTime() : 0;
+  };
   const shown = items.filter((w) => w.level === level);
+  if (level === "crashlytics") shown.sort((a, b) => postedAt(b) - postedAt(a));
   const hint = LEVELS.find((l) => l.key === level)?.hint;
 
   return (

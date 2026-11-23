@@ -13,6 +13,7 @@ const OPTIONAL = [
   "AUTOMATION_INGEST_SECRET", // shared secret for the aktrade automation API
   "EMAIL_FROM", // sender of the completion email (REQ-13) and the bug emails (0044)
   "GROK_WEBHOOK_URL", // "Ask Grok to scan all groups" wakes Grok at once (0051); else it waits for Grok's next check
+  "GROK_API_KEY", // the Grok API (/api/grok/*, 0072); unset = that API answers 503
 ] as const;
 
 export function validateEnv() {

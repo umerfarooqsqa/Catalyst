@@ -3,7 +3,7 @@ import { requireProfile, getProjects, getUserPlatform } from "@/lib/auth";
 import { getCategories } from "@/lib/data";
 import { createClient } from "@/lib/supabase/server";
 import MasterLibrary from "@/components/MasterLibrary";
-import { isTradecast, seesMain, seesTradecast } from "@/lib/tradecast";
+import { areaHome, isTradecast, isWebTradecast, seesMain, seesTradecast, seesWebTradecast, TRADECAST, WEB_TRADECAST } from "@/lib/tradecast";
 import { isManager } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
@@ -12,10 +12,14 @@ export default async function MasterLibraryPage() {
   const { userId, level } = await requireProfile();
   // Tradecast has its own library (0064); its team is sent there
   const userPlatform = await getUserPlatform();
-  if (!seesMain(userPlatform)) redirect("/tradecast/library");
+  // Tradecast (0064) and Web Tradecast (0078) have their own libraries; their teams are sent there
+  if (!seesMain(userPlatform))
+    redirect(userPlatform === TRADECAST ? "/tradecast/library" : userPlatform === WEB_TRADECAST ? "/web-tradecast/library" : areaHome(userPlatform));
   // Admins, QA and cross-platform categories also get a Tradecast tab here (2026-11-12, decided
   // with the user); Android/iOS developers don't (RLS would show them no entries anyway).
   const showTradecast = seesTradecast(userPlatform);
+  // and a Web Tradecast tab (0078), the same way
+  const showWebTradecast = seesWebTradecast(userPlatform);
   const supabase = await createClient();
 
   const [{ data: master }, categories, projects, waiting] = await Promise.all([
@@ -37,8 +41,9 @@ export default async function MasterLibraryPage() {
     <MasterLibrary
       initial={master ?? []}
       categories={categories}
-      projects={showTradecast ? projects : projects.filter((p) => !isTradecast(p))}
+      projects={projects.filter((p) => (showWebTradecast || !isWebTradecast(p)) && (showTradecast || !isTradecast(p)))}
       showTradecast={showTradecast}
+      showWebTradecast={showWebTradecast}
       role={level}
       userId={userId}
       whatsappWaiting={waiting && !waiting.error ? (waiting.data ?? []).length : null}

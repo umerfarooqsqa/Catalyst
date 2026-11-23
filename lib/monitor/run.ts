@@ -2,6 +2,7 @@ import "server-only";
 import { serviceRoleClient } from "@/lib/supabase/admin";
 import { readBuildSdk, type BuildSdk } from "@/lib/monitor/apk";
 import { accessToken, explainGoogleError, gcall, GoogleError, type ServiceAccountKey } from "@/lib/monitor/google";
+import { checkCrashlytics, refreshDueCrashlyticsKey } from "@/lib/monitor/crashlytics";
 import {
   rateWarning,
   releaseFacts,
@@ -20,7 +21,8 @@ import {
  * The cloud app monitor (migration 0056), run by POST /api/monitor/run when pg_cron pings it.
  * Each run does one due check (the sweep starts several runs in parallel):
  *  - 'play'   : Play releases (+ play_versions facts), target API level, portal state;
- *  - 'vitals' : Android vitals from the Play Developer Reporting API.
+ *  - 'vitals' : Android vitals from the Play Developer Reporting API;
+ *  - 'crashlytics' : new crashes from Firebase Crashlytics (lib/monitor/crashlytics.ts, 0073).
  * Each source's findings replace that source's previous ones (app_warnings_sync). When Google
  * can't be reached, the source is left as it was and a monitor warning says why, so a failed
  * call never clears a real card.
@@ -31,7 +33,7 @@ const REP = "https://playdeveloperreporting.googleapis.com/v1beta1";
 
 type Claim = {
   project_id: string;
-  check: "play" | "vitals";
+  check: "play" | "vitals" | "crashlytics";
   project_name: string;
   package: string;
   current_version: string | null;
@@ -47,6 +49,7 @@ type Config = {
   device_min_users: number;
   new_crash_min_users: number;
   target_warn_days: number;
+  crashlytics_days: number;
 };
 type CheckResult = { ok: boolean; note: string | null };
 type KeyRow = { id: string; name: string; client_email: string; gcp_project: string | null; apps_checked_at: string | null };
@@ -630,6 +633,8 @@ export async function runMonitor(): Promise<{ done: { project: string; check: st
   if (!cfg?.enabled) return { done };
   const listed = await refreshDueKey();
   if (listed) return { done: [listed] }; // its own run, like adopting
+  const listedFirebase = await refreshDueCrashlyticsKey();
+  if (listedFirebase) return { done: [listedFirebase] };
   const adopted = await adoptOne();
   if (adopted) return { done: [adopted] }; // its own run: adopting and checking won't both fit
   const { data: claims, error } = await supabase.rpc("monitor_claim", { p_limit: 1 });
@@ -639,7 +644,12 @@ export async function runMonitor(): Promise<{ done: { project: string; check: st
   let note: string | null = null;
   let ok = true;
   try {
-    ({ ok, note } = c.check === "vitals" ? await checkVitals(c, cfg as Config) : await checkPlay(c, cfg as Config));
+    ({ ok, note } =
+      c.check === "vitals"
+        ? await checkVitals(c, cfg as Config)
+        : c.check === "crashlytics"
+          ? await checkCrashlytics(c, cfg as Config)
+          : await checkPlay(c, cfg as Config));
   } catch (e) {
     ok = false;
     note = e instanceof Error ? e.message : String(e);

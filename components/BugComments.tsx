@@ -133,8 +133,11 @@ export default function BugComments({
       <ul className="space-y-3">
         {comments.map((c) => {
           const mine = !!c.author_id && c.author_id === userId;
-          // WhatsApp follow-ups (migration 0054) are posted without an author
-          const name = c.author?.full_name ?? (!c.author_id && c.content.startsWith("WhatsApp update (") ? "WhatsApp" : "Former user");
+          // WhatsApp follow-ups (migration 0054) and the Grok API (0072) post without an author
+          const fromGrok = !c.author_id && c.content.startsWith("Grok: ");
+          const name =
+            c.author?.full_name ??
+            (fromGrok ? "Grok" : !c.author_id && c.content.startsWith("WhatsApp update (") ? "WhatsApp" : "Former user");
           return (
             <li key={c.id} className="group flex gap-2">
               <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-600">
@@ -193,7 +196,7 @@ export default function BugComments({
                     </div>
                   </div>
                 ) : (
-                  <p className="whitespace-pre-wrap break-words text-sm text-slate-800">{c.content}</p>
+                  <p className="whitespace-pre-wrap break-words text-sm text-slate-800">{fromGrok ? c.content.slice(6) : c.content}</p>
                 )}
               </div>
             </li>
