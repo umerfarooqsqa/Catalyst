@@ -214,6 +214,20 @@ function WarningCard({ w, app, open, onToggle }: { w: AppWarningItem; app: AppVe
   );
 }
 
+/** Tabs whose cards are grouped by house (app). */
+const BY_HOUSE = new Set<WarningLevel>(["crashlytics", "rates"]);
+
+/** The cards per app, apps by name A-Z; each group keeps the cards' order. */
+function byHouse(cards: AppWarningItem[], apps: Record<string, AppVersions>) {
+  const groups = new Map<string, { projectId: string; name: string; cards: AppWarningItem[] }>();
+  for (const w of cards) {
+    const g = groups.get(w.project_id) ?? { projectId: w.project_id, name: apps[w.project_id]?.name ?? "?", cards: [] };
+    g.cards.push(w);
+    groups.set(w.project_id, g);
+  }
+  return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /**
  * My Queue's App warnings for App health: one tab per level (lib/monitor/levels.ts), each card
  * opening in place to the full text, the app's versions on Play and the warning's own facts.
@@ -309,6 +323,9 @@ export default function AppWarningsSection({
   const shown = items.filter((w) => w.level === level);
   if (level === "crashlytics") shown.sort((a, b) => postedAt(b) - postedAt(a));
   const hint = LEVELS.find((l) => l.key === level)?.hint;
+  // Firebase Crashlytics and Crash & ANR rates are listed house by house (2026-11-24, asked by
+  // the user): one group per app, apps A-Z; inside a group the tab's own order is kept
+  const groups = BY_HOUSE.has(level) ? byHouse(shown, apps) : null;
 
   return (
     <section className="mb-8">
@@ -354,7 +371,41 @@ export default function AppWarningsSection({
         <p className="text-xs text-slate-500">{hint}</p>
         <EmailSwitch level={level} userId={userId} on={emailOn[level]} onChange={(v) => setEmailOn((s) => ({ ...s, [level]: v }))} />
       </div>
-      {shown.length > 0 ? (
+      {groups && groups.length > 0 ? (
+        <>
+          {groups.length > 1 ? (
+            <nav aria-label="Houses" className="mb-3 flex flex-wrap gap-1.5">
+              {groups.map((g) => (
+                <a
+                  key={g.projectId}
+                  href={`#h-${level}-${g.projectId}`}
+                  className="inline-flex items-center gap-1 rounded-full border border-grid-line bg-white px-2 py-0.5 text-xs text-slate-700 hover:border-slate-400"
+                >
+                  {g.name}
+                  <span className={cx("rounded-full px-1.5 text-[10px] leading-4", TONE[level].count)}>{g.cards.length}</span>
+                </a>
+              ))}
+            </nav>
+          ) : null}
+          <div className="space-y-4">
+            {groups.map((g) => (
+              <section key={g.projectId} id={`h-${level}-${g.projectId}`} className="scroll-mt-20">
+                <h3 className="mb-1.5 flex items-center gap-2 text-xs font-semibold text-slate-700">
+                  <Link href={`/projects/${g.projectId}`} className="hover:text-brand-fg hover:underline">
+                    {g.name}
+                  </Link>
+                  <span className={cx("rounded-full px-1.5 text-[10px] font-medium leading-4", TONE[level].count)}>{g.cards.length}</span>
+                </h3>
+                <ul className="grid items-start gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+                  {g.cards.map((w) => (
+                    <WarningCard key={w.id} w={w} app={apps[w.project_id]} open={open.has(w.id)} onToggle={() => toggle(w.id)} />
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
+        </>
+      ) : shown.length > 0 ? (
         <ul className="grid items-start gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
           {shown.map((w) => (
             <WarningCard key={w.id} w={w} app={apps[w.project_id]} open={open.has(w.id)} onToggle={() => toggle(w.id)} />
