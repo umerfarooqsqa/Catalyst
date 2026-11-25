@@ -21,6 +21,8 @@ import EmailModePanel, { type EmailSettings, type EmailStats } from "@/component
 import AreaChip from "@/components/AreaChip";
 import AssigneeOptions from "@/components/AssigneeOptions";
 import ClassifyAreaDialog from "@/components/ClassifyAreaDialog";
+import ClassifyScreenDialog from "@/components/ClassifyScreenDialog";
+import type { ScreenOption } from "@/lib/bug-screen";
 import { NO_DEVELOPERS, areaPatch, isArea, peopleForArea, shortLabel, skillsOf } from "@/lib/bug-area";
 import { useRoleCategories } from "@/components/RoleCategories";
 import { bugsSentToJ2f, sendBugToJ2f } from "@/lib/java-to-flutter";
@@ -69,16 +71,18 @@ type Props = {
   projectDevelopers?: AreaDevelopers;
   /** Email mode and counters (migration 0044); null for non-managers or before 0044 is applied. */
   email?: { settings: EmailSettings | null; stats: EmailStats | null } | null;
+  /** The project's screens (migration 0079), in their set order. */
+  screens?: ScreenOption[];
 };
 
-type SortKey = "title" | "severity" | "area" | "priority" | "status" | "due_date" | "created_at";
+type SortKey = "title" | "severity" | "area" | "screen" | "priority" | "status" | "due_date" | "created_at";
 const SEV_RANK: Record<Severity, number> = {
   critical: 0,
   major: 1,
   minor: 2,
   trivial: 3,
 };
-const NAV_COLS = 8; // title, severity, area, priority, status, assignee, category, due
+const NAV_COLS = 9; // title, severity, area, priority, status, assignee, category, screen, due
 
 export default function BugBoard({
   projectId,
@@ -95,6 +99,7 @@ export default function BugBoard({
   projectPlatform = null,
   projectDevelopers = NO_DEVELOPERS,
   email = null,
+  screens = [],
 }: Props) {
   const router = useRouter();
   const params = useSearchParams();
@@ -139,6 +144,13 @@ export default function BugBoard({
   const [fSeverity, setFSeverity] = useState("");
   const [fArea, setFArea] = useState(""); // "" = all, "none" = not set
   const [classifying, setClassifying] = useState(false);
+  const [fScreen, setFScreen] = useState(""); // "" = all, "none" = not set
+  const [classifyingScreens, setClassifyingScreens] = useState(false);
+  const screenName = (id: string | null) => screens.find((s) => s.id === id)?.name ?? "";
+  const screenRank = (id: string | null) => {
+    const i = screens.findIndex((s) => s.id === id);
+    return i === -1 ? screens.length : i;
+  };
   const [moveAutoAssigned, setMoveAutoAssigned] = useState(true);
   const [fStatus, setFStatus] = useState("");
   const [fVersion, setFVersion] = useState(""); // "" = all, "none" = no version
@@ -319,6 +331,7 @@ export default function BugBoard({
     }
     if (fSeverity) rows = rows.filter((b) => b.severity === fSeverity);
     if (fArea) rows = rows.filter((b) => (fArea === "none" ? !isArea(roleCats, b.area) : b.area === fArea));
+    if (fScreen) rows = rows.filter((b) => (fScreen === "none" ? !b.screen_id : b.screen_id === fScreen));
     if (fStatus) rows = rows.filter((b) => b.status === fStatus);
     if (fVersion) rows = rows.filter((b) => (fVersion === "none" ? !b.release_id : b.release_id === fVersion));
     if (fAssignee)
@@ -338,6 +351,10 @@ export default function BugBoard({
         case "area":
           av = areaRank(a.area);
           bv = areaRank(b.area);
+          break;
+        case "screen":
+          av = screenRank(a.screen_id);
+          bv = screenRank(b.screen_id);
           break;
         case "priority":
           av = PRIORITIES.indexOf(a.priority);
@@ -362,7 +379,9 @@ export default function BugBoard({
       return av < bv ? -sort.dir : av > bv ? sort.dir : 0;
     });
     return rows;
-  }, [bugs, q, fSeverity, fArea, fStatus, fVersion, fAssignee, mineOnly, hideClosed, sort, userId]);
+  }, [bugs, q, fSeverity, fArea, fScreen, fStatus, fVersion, fAssignee, mineOnly, hideClosed, sort, userId, screens]);
+  // Bugs with no screen (migration 0079): the Classify dialog offers open ones first, closed on request.
+  const unscreened = useMemo(() => bugs.filter((b) => !b.screen_id), [bugs]);
   const unclassified = useMemo(
     () => bugs.filter((b) => !isArea(roleCats, b.area) && b.status !== "closed"),
     [bugs, roleCats],
@@ -460,6 +479,7 @@ export default function BugBoard({
         priority: b.priority,
         status: b.status,
         category: b.category?.name ?? "",
+        screen: screenName(b.screen_id),
         requirement: b.requirement?.title ?? "",
         assignee: memberName(b.assignee_id),
         due_date: b.due_date ? fmtDateTime(b.due_date) : "",
@@ -476,6 +496,7 @@ export default function BugBoard({
         { key: "priority", header: "Priority" },
         { key: "status", header: "Status" },
         { key: "category", header: "Category" },
+        { key: "screen", header: "Screen" },
         { key: "requirement", header: "Requirement" },
         { key: "assignee", header: "Assignee" },
         { key: "due_date", header: "Due Date" },
@@ -568,6 +589,11 @@ export default function BugBoard({
             {isManager(role) && unclassified.length > 0 && (
               <Button variant="secondary" onClick={() => setClassifying(true)} title="Set the role category on bugs that have none">
                 Classify {unclassified.length} bug{unclassified.length === 1 ? "" : "s"}
+              </Button>
+            )}
+            {isManager(role) && unscreened.some((b) => b.status !== "closed") && (screens.length > 0 || unscreened.some((b) => b.screen_hint)) && (
+              <Button variant="secondary" onClick={() => setClassifyingScreens(true)} title="Set the screen on bugs that have none">
+                Screens: classify {unscreened.filter((b) => b.status !== "closed").length}
               </Button>
             )}
             <Button variant="secondary" onClick={doExport} disabled={exporting !== null}>
@@ -680,6 +706,22 @@ export default function BugBoard({
           ))}
           <option value="none">Not set</option>
         </select>
+        {screens.length > 0 && (
+          <select
+            value={fScreen}
+            onChange={(e) => setFScreen(e.target.value)}
+            className="max-w-[12rem] rounded-md border border-slate-300 px-1.5 py-1"
+            title="The screen the bug happens on (Screens tab)"
+          >
+            <option value="">Screen: all</option>
+            {screens.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+            <option value="none">Not set</option>
+          </select>
+        )}
         <select
           value={fStatus}
           onChange={(e) => setFStatus(e.target.value)}
@@ -823,6 +865,26 @@ export default function BugBoard({
             ))}
             <option value="none">No version</option>
           </select>
+          {screens.length > 0 && (
+            <select
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v) bulkPatch({ screen_id: v === "none" ? null : v });
+                e.target.value = "";
+              }}
+              className="max-w-[12rem] rounded-md border border-slate-300 px-1.5 py-0.5"
+              defaultValue=""
+              title="The screen the selected bugs happen on"
+            >
+              <option value="">Set screen…</option>
+              {screens.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+              <option value="none">Not set</option>
+            </select>
+          )}
           <label className="inline-flex items-center gap-1 text-xs text-slate-600" title="Open bugs that are unassigned or still with the project developer move to the area's developer">
             <input type="checkbox" checked={moveAutoAssigned} onChange={(e) => setMoveAutoAssigned(e.target.checked)} />
             move to category person
@@ -894,6 +956,11 @@ export default function BugBoard({
                     {SEVERITY_LABELS[b.severity]}
                   </Badge>
                   <AreaChip area={b.area} showMissing />
+                  {b.screen_id && (
+                    <span className="inline-flex max-w-[12rem] items-center truncate whitespace-nowrap rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[11px] text-slate-600" title="Screen">
+                      ▢ {screenName(b.screen_id)}
+                    </span>
+                  )}
                   <Badge tone="blue">{titleCase(b.status)}</Badge>
                   <VersionChip
                     version={b.release?.version}
@@ -1063,6 +1130,9 @@ export default function BugBoard({
                 </th>
                 <th className="min-w-[9rem]">Assignee</th>
                 <th className="min-w-[9rem]">Category</th>
+                <th className="min-w-[10rem]">
+                  <SortHead k="screen">Screen</SortHead>
+                </th>
                 <th className="min-w-[8rem]">
                   <SortHead k="due_date">Due</SortHead>
                 </th>
@@ -1278,6 +1348,27 @@ export default function BugBoard({
 
                     <td {...grid.cellProps(r, 7)}>
                       {!canEdit ? (
+                        <span className="cell-input">{screenName(b.screen_id) || "—"}</span>
+                      ) : (
+                        <select
+                          tabIndex={-1}
+                          value={b.screen_id ?? ""}
+                          onChange={(e) => patch(b.id, { screen_id: e.target.value || null })}
+                          className={cx("cell-input", !b.screen_id && "text-slate-400")}
+                          title={!b.screen_id && b.screen_hint ? `Captured on ${b.screen_hint}` : undefined}
+                        >
+                          <option value="">{b.screen_hint ? `Not set (${b.screen_hint})` : "Not set"}</option>
+                          {screens.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </td>
+
+                    <td {...grid.cellProps(r, 8)}>
+                      {!canEdit ? (
                         <span className="cell-input">{fmtDueShort(b.due_date) || "—"}</span>
                       ) : (
                         <DueInput
@@ -1334,6 +1425,7 @@ export default function BugBoard({
           siblingProject={siblingProject}
           categories={categories}
           projectDevelopers={projectDevelopers}
+          screens={screens}
           onClose={closeDrawer}
           onChanged={refresh}
         />
@@ -1349,6 +1441,21 @@ export default function BugBoard({
           onDone={(saved, moved) => {
             setClassifying(false);
             setDevMsg(`Classified ${saved} bug(s)${moved ? `; ${moved} moved to their area's developer` : ""}.`);
+            refresh();
+          }}
+        />
+      )}
+
+      {classifyingScreens && (
+        <ClassifyScreenDialog
+          projectId={projectId}
+          userId={userId}
+          bugs={unscreened}
+          screens={screens}
+          onClose={() => setClassifyingScreens(false)}
+          onDone={(saved, created) => {
+            setClassifyingScreens(false);
+            setDevMsg(`Filed ${saved} bug(s) under their screen${created ? `; ${created} new screen(s) added` : ""}.`);
             refresh();
           }}
         />

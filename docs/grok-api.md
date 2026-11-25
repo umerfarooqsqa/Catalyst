@@ -23,7 +23,7 @@ Each project has:
 - `current_version`, and `versions` (newest first, each with `has_release_notes`);
 - bug counts: `bugs: {total, open, in_progress, fixed, ready_for_retest, reopened, closed, not_closed}`.
 
-`GET /projects/{project}` returns one project with **all** its bugs. `{project}` is its id, its exact name (URL-encoded) or its house. When two projects share a name (Android and iOS), add `?platform=`.
+`GET /projects/{project}` returns one project with its app `screens` (name, description) and **all** its bugs. `{project}` is its id, its exact name (URL-encoded) or its house. When two projects share a name (Android and iOS), add `?platform=`.
 
 ### Bugs
 `GET /bugs` returns bugs from every project, newest first. Filters (all optional):
@@ -41,7 +41,7 @@ Each project has:
 
 The answer is `{total, limit, offset, next_offset, bugs}`. Keep calling with `offset=next_offset` until `next_offset` is `null`.
 
-Each bug has `id`, `title`, `description`, `steps_to_reproduce`, `severity`, `priority`, `status`, `area`, `category`, `version`, `assignee`, `source`, `recurring`, `project {id, name, platform, house}`, `created_at`, `updated_at` and `closed_at`. Its page is the portal URL + `url_path`.
+Each bug has `id`, `title`, `description`, `steps_to_reproduce`, `severity`, `priority`, `status`, `area`, `category`, `screen` (the app screen it happens on), `screen_hint` (a screen name that isn't in the project's list yet), `version`, `assignee`, `source`, `recurring`, `project {id, name, platform, house}`, `created_at`, `updated_at` and `closed_at`. Its page is the portal URL + `url_path`.
 
 `GET /bugs/{id}` returns the bug with its `comments` (oldest first, each with `author`).
 
@@ -88,6 +88,7 @@ Each entry has `id`, `title`, `description`, `steps_to_reproduce`, `severity`, `
 | `version` | Defaults to the project's current version. Must be an existing version (see `GET /projects`). |
 | `area` | Decides who the bug is assigned to. Take the values from `GET /api/grok`. |
 | `category` | A bug category name. |
+| `screen` | The app screen it happens on, by name (see `screens` in `GET /projects/{project}`). A name the project doesn't have is kept as `screen_hint` for QA; you can't add screens. |
 | `key` | **Use it.** It's your own id for the item: sending the same key again returns the first bug (`"status": "exists"`) instead of filing a duplicate. |
 | `library_entry_id` | Files a copy of a Bug Library entry. Fields you leave out are taken from the entry. The entry's platform must match the project's (generic entries fit any project). |
 | `platform` | Only needed to tell apart two projects with the same name. |
@@ -101,7 +102,7 @@ It answers `201 {"status": "created", "bug": {...}}`, or `200 {"status": "exists
 { "status": "ready_for_retest", "severity": "critical", "note": "Fixed in 1.0.16 per the dev group" }
 ```
 
-- **Fields you can change:** `status`, `severity`, `priority`, `title`, `description`, `steps_to_reproduce`, `area`, `category` and `version`.
+- **Fields you can change:** `status`, `severity`, `priority`, `title`, `description`, `steps_to_reproduce`, `area`, `category`, `screen` (by name; `""` clears it) and `version`.
 - **`note`:** optional. Your reason; it is added to the change comment.
 - **Assignee:** can't be changed here. The portal assigns bugs by `area`.
 - **Statuses:** `open`, `in_progress`, `fixed`, `ready_for_retest`, `reopened`, `closed`. Closing a bug means QA has verified the fix, so only close it when the team says so.

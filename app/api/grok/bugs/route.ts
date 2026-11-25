@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { resolveScreen } from "@/lib/screens-server";
 import {
   BUG_SELECT,
   PRIORITIES,
@@ -87,6 +88,7 @@ export const GET = handle(async (req: Request) => {
  * {project (id, exact name or house), platform? (to tell same-named projects apart), title,
  *  description?, steps_to_reproduce? (or steps), severity? (default minor), priority? (default medium),
  *  area? (role category key; it decides who the bug is assigned to), category? (bug category name),
+ *  screen? (the app screen it happens on, by name; one the project doesn't have is kept as screen_hint),
  *  version? (an existing version; default the project's current one),
  *  library_entry_id? (a Bug Library entry it comes from: missing fields are copied from it),
  *  key? (your own id for this bug: sending the same key again returns the first bug, never a duplicate)}
@@ -158,9 +160,13 @@ export const POST = handle(async (req: Request) => {
     if (existing) return NextResponse.json({ status: "exists", bug: shapeBug(existing as unknown as Record<string, unknown>) });
   }
 
+  // Grok never adds screens: an unknown name waits as the bug's hint for QA (migration 0079)
+  const screen = await resolveScreen(supabase, project.id, body.screen, false);
   const { data: created, error: insErr } = await supabase
     .from("bugs")
     .insert({
+      screen_id: screen.screen_id,
+      screen_hint: screen.screen_hint,
       project_id: project.id,
       title: title.slice(0, TITLE_MAX),
       description: (str(body.description) || entry?.description || "").slice(0, TEXT_MAX) || null,

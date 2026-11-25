@@ -6,6 +6,7 @@ import { notFound } from "next/navigation";
 import type { BugWithJoins } from "@/lib/types/models";
 import { isManager } from "@/lib/permissions";
 import type { EmailSettings, EmailStats } from "@/components/EmailModePanel";
+import { SCREEN_SELECT, sortScreens, type ScreenOption } from "@/lib/bug-screen";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +42,12 @@ export default async function BugsPage({
         .eq("id", projectId)
         .maybeSingle(),
     ]);
+
+  // The project's screens (migration 0079): bugs are filed under them.
+  const { data: screenRows } = await supabase
+    .from("screens")
+    .select(SCREEN_SELECT)
+    .eq("project_id", projectId);
 
   // The project's person per role category (migration 0043).
   const { data: areaDevRows } = await supabase
@@ -103,6 +110,7 @@ export default async function BugsPage({
       siblingProject={siblingProject}
       projectPlatform={projectRow?.platform ?? null}
       email={email}
+      screens={sortScreens((screenRows ?? []) as ScreenOption[])}
       projectDevelopers={{
         none: projectRow?.assigned_developer_id ?? null,
         areas: Object.fromEntries((areaDevRows ?? []).map((r) => [r.area, r.developer_id])),

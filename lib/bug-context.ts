@@ -16,7 +16,15 @@ export type BugContext = {
   ok: boolean;
   error?: string;
   summary?: string;
-  context?: { screen: string; path: { text: string }[] } | null;
+  /** screen: the runner's screen-map name when it recognised the screen, else the activity's
+   *  short name (or the iPhone's navigation title); activity: the full window name. */
+  context?: {
+    screen: string;
+    activity?: string | null;
+    element_ids?: string[];
+    texts?: string[];
+    path: { text: string }[];
+  } | null;
   screenshot_b64?: string;
   screenshot_type?: string;
 };

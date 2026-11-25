@@ -90,6 +90,21 @@ Verified live with curl and the Python client against throwaway versions (rows d
   - downloads: the run's workbook (signed URL) and "Export report (.xlsx)", six sheets built by `lib/export.ts::exportWorkbook`.
   - Hidden from developers like the rest of automation (RLS `not is_contributor() and can_see_project`).
 
+### Screens (2026-11-24, migration 0079)
+How bugs are filed under app screens is described in `catalyst/CLAUDE.md` ("Screens"). The runner's side:
+- **`POST screens`** `{house, platform, screens:[{name, activity?, ids?, notes?, reach?}]}`: the house's screen map (aktrade `projects/<platform>/<house>/screens.json`).
+  - Screens are matched by `name_key`. A new one is added (`source automation`, description from notes + reach, `match_ids` = the activity unless it is `unknown`/`Flutter`).
+  - An existing one only gains: the activity in `match_ids`, and a description when it has none. A person's name, description, keywords and order are never changed.
+  - The runner sends a map only when it changed (aktrade `utils/portal_sync.py::push_screens`, the sync's "screens" step). A 404 (route not deployed, or no project for the house) is skipped and retried.
+- **`GET screens?house=`:** the project's screens (name, phone ids, whether it has a reference shot).
+- **`screen` on bugs** (a name, `lib/screens-server.ts::resolveScreen`):
+  - **`bugs/export` and `failures`:** the project's screen of that name, or a new one (`source automation`).
+  - **`failures`:** an existing bug gets the screen only if it has none.
+  - **Grok (`POST/PATCH /api/grok/bugs`):** never adds screens. An unknown name becomes the bug's `screen_hint`.
+- **aktrade sends it:**
+  - a Development Portal bug-log import (`bug_log.as_portal_bug` → `bug_export.export`);
+  - a failing `test_auto_<screen>` file, via `dev/deep_screens.json` (`catalyst_client.post_failures`).
+
 ### Requirements documents sent from catalyst (2026-09-30, not deployed yet)
 
 - **`POST requirements/claim`** `{platform, runner, houses?}`: the oldest `pending` document of a project with an app on that platform (Android `house_slug`, iOS `house_group` + `platform = 'ios'`, as `resolveProject`), limited to `houses`.

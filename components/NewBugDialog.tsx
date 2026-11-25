@@ -4,6 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { attachBugContext, captureBugContext, pathAsSteps } from "@/lib/bug-context";
+import ScreenPicker from "@/components/ScreenPicker";
+import { SCREEN_SELECT, sortScreens, suggestScreen, type ScreenOption } from "@/lib/bug-screen";
+import { applyCapture, createScreen } from "@/lib/screens-client";
 import { usePhoneHelper } from "@/lib/phone-helper-available";
 import { Button, Badge, cx } from "@/components/ui";
 import DueInput from "@/components/DueInput";
@@ -82,6 +85,9 @@ export default function NewBugDialog({
   const [dueIso, setDueIso] = useState<string | null>(null);
   const [dueErr, setDueErr] = useState<string | null>(null);
   const [basePageId, setBasePageId] = useState<string | null>(null);
+  // The screen it happens on (migration 0079): optional, suggested from the text, never auto-picked.
+  const [screens, setScreens] = useState<ScreenOption[]>([]);
+  const [screenId, setScreenId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -126,6 +132,11 @@ export default function NewBugDialog({
         setPlatform(data?.platform ?? null);
         setHouse(data?.house_slug ?? data?.house_group ?? null);
       });
+    createClient()
+      .from("screens")
+      .select(SCREEN_SELECT)
+      .eq("project_id", projectId)
+      .then(({ data }) => setScreens(sortScreens((data ?? []) as ScreenOption[])));
   }, [open, projectId]);
 
   // Live duplicate suggestion against the master library (trigram indexed).
@@ -195,6 +206,17 @@ export default function NewBugDialog({
     if (!areaTouched) setArea(autoArea?.area ?? null);
   }, [autoArea, areaTouched]);
 
+  const autoScreen = useMemo(
+    () => suggestScreen(`${title} ${description} ${steps}`, screens),
+    [title, description, steps, screens],
+  );
+  async function addScreen(name: string) {
+    const { screen, error: e } = await createScreen(createClient(), projectId, name, { created_by: userId });
+    if (e) setError(e);
+    if (screen) setScreens((list) => (list.some((x) => x.id === screen.id) ? list : sortScreens([...list, screen])));
+    return screen;
+  }
+
   function applyCategoryTemplate(id: string) {
     setCategoryId(id);
     const cat = categories.find((c) => c.id === id);
@@ -238,6 +260,7 @@ export default function NewBugDialog({
     setDueIso(null);
     setDueErr(null);
     setBasePageId(null);
+    setScreenId(null);
     setDupes([]);
     setError(null);
   }
@@ -265,6 +288,7 @@ export default function NewBugDialog({
       due_date: dueIso,
       base_page_id: basePageId,
       release_id: releaseId || null,
+      screen_id: screenId,
     }).select("id").single();
 
     if (error) {
@@ -291,6 +315,9 @@ export default function NewBugDialog({
       const ctx = await captureBugContext(house, created.id, title.trim());
       if (ctx.ok) {
         const attachErr = await attachBugContext(supabase, created.id, userId, ctx);
+        // no screen picked: file it under the screen the phone was on (or keep that name as a hint)
+        await applyCapture(supabase, { id: created.id, project_id: projectId, screen_id: screenId }, ctx.context,
+          { b64: ctx.screenshot_b64, type: ctx.screenshot_type }, true);
         const path = pathAsSteps(ctx);
         if (!steps.trim() && path) {
           await supabase.from("bugs").update({ steps_to_reproduce: path }).eq("id", created.id);
@@ -449,6 +476,19 @@ export default function NewBugDialog({
                 </p>
               )}
             </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-sm font-medium text-slate-700">
+              Screen <span className="font-normal text-slate-400">(where it happens; optional)</span>
+            </label>
+            <ScreenPicker
+              screens={screens}
+              value={screenId}
+              onChange={setScreenId}
+              onCreate={addScreen}
+              suggestion={autoScreen}
+            />
           </div>
 
           <div>

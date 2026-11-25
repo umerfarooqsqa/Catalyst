@@ -13,6 +13,7 @@ const TAB_ICON = {
   requirements: "M8 8a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM8 6.3A1.3 1.3 0 1 0 8 3.7a1.3 1.3 0 0 0 0 2.6z",
   settings: "M8 10.3a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6zM8 2v1.4M8 12.6V14M14 8h-1.4M3.4 8H2M12.2 3.8l-1 1M4.8 11.2l-1 1M12.2 12.2l-1-1M4.8 4.8l-1-1",
   retest: "M13 8A5 5 0 1 1 8 3M13 8V4.5M13 8H9.5M8 5.3V8l2 1.3",
+  screens: "M5 1.8h6a1.2 1.2 0 0 1 1.2 1.2v10a1.2 1.2 0 0 1-1.2 1.2H5A1.2 1.2 0 0 1 3.8 13V3A1.2 1.2 0 0 1 5 1.8zM6.5 12h3M6 4.5h4v5H6z",
   automation: "M4 5.5h8a1.5 1.5 0 0 1 1.5 1.5v4A1.5 1.5 0 0 1 12 12.5H4A1.5 1.5 0 0 1 2.5 11V7A1.5 1.5 0 0 1 4 5.5zM8 5.5V3M6 8.5v.5M10 8.5v.5",
 } as const;
 
@@ -49,6 +50,7 @@ export default function ProjectTabs({
   const tabs = [
     { href: base, label: "Overview", icon: "overview" as const, exact: true },
     { href: `${base}/bugs`, label: "Bugs", icon: "bugs" as const },
+    { href: `${base}/screens`, label: "Screens", icon: "screens" as const },
     { href: `${base}/tasks`, label: "Tasks", icon: "tasks" as const },
     {
       href: `${base}/requirements`,

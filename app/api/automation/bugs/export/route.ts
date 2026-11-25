@@ -3,6 +3,7 @@ import { serviceRoleClient } from "@/lib/supabase/admin";
 import { badPlatform, checkAutomationSecret, parsePlatform, resolveProject, resolveRelease } from "@/lib/automation-release";
 import type { Database } from "@/lib/types/database";
 import { areaFromTestKey } from "@/lib/bug-area";
+import { resolveScreen } from "@/lib/screens-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,8 +22,10 @@ const IMAGE_TYPES = new Set(["image/png", "image/jpeg"]);
  *
  * GET  ?house=&platform=: the house's project, its versions (newest first), the
  *      severities and the areas, for the export form.
- * POST {house, platform, version?, title, description?, steps?, severity, area?, key?,
+ * POST {house, platform, version?, title, description?, steps?, severity, area?, screen?, key?,
  *       force?, screenshot_b64?, screenshot_type?, screenshot_name?}
+ *      - screen: the app screen it happens on, by name (migration 0079). The project's screen
+ *        of that name is used, or added (automation's names come from its screen maps).
  *      - area: frontend | backend (migration 0041). Without it, it is derived from
  *        the test path in `key` when it can be; otherwise left for QA to set.
  *      - Creates the bug (source 'automation', open) under that version's release.
@@ -122,9 +125,12 @@ export async function POST(req: Request) {
     screenshot = new File([bin], name.match(/\.(png|jpe?g)$/i) ? name : `${name}.${type === "image/png" ? "png" : "jpg"}`, { type });
   }
 
+  const screen = await resolveScreen(supabase, project.id, body?.screen, true);
   const { data: bug, error: insErr } = await supabase
     .from("bugs")
     .insert({
+      screen_id: screen.screen_id,
+      screen_hint: screen.screen_hint,
       project_id: project.id,
       title: title.slice(0, 300),
       description: String(body?.description ?? "").slice(0, 8000) || null,

@@ -277,6 +277,46 @@ Decided with the user: Grok (xAI) watches the client WhatsApp groups and keeps a
 - **Grok sends rows (migration 0047, decided with the user 2026-10-02; deployed `10cd7a60-a37b-4b94-988c-ea1c63202cda`):** `POST /api/intake/whatsapp` with header `X-Api-Key` (or `Authorization: Bearer`) = `WHATSAPP_INTAKE_KEY`, body `{"rows": [...]}` (the sheet's columns, ≤500 rows, ≤2 MB); `GET` = key check + `{waiting_for_review, last_received_at}`. The key can only fill `whatsapp_inbox` (one row per item_id; a resend replaces it). bug/task rows wait (`new`); support/fyi/duplicate/internal are `skipped`; rows QA skips at an import become `dismissed` and stay so. The import page's "From Grok" box loads the waiting rows into the same preview; imported items (in `whatsapp_items`) never wait again. Text is redacted on arrival. Tests: `supabase/tests/0047_whatsapp_inbox.sql` (17 checks) in `scripts/whatsapp-import-test.mjs` (49 live). Verified live with curl: wrong key 401, rows queued/skipped/refused as designed, AnyDesk number stored as [removed]; test rows deleted.
 - **Tests:** `supabase/tests/0046_whatsapp_import.sql` (29 checks, rolled back; PGlite and live) + `scripts/whatsapp-import-test.mjs` (two simultaneous imports of a new app → one project). Grok's five real example rows were previewed live: both AHL bugs → AHL, the Abbasi task → Tradin One, support/fyi skipped.
 
+### Screens (2026-11-24, migration 0079, decided with the user)
+Asked for by the user: "add screens section in bug portal. every screen is saved for each bug and each bug should be classified by the screens".
+- **Decided:**
+  - each project has its own list of screens; "Copy screens from…" starts one from another project's list;
+  - each screen keeps a **reference screenshot**, and its page shows every bug on it with the bug's own screenshot;
+  - a bug gets its screen when logged or edited, from the phone capture, from a suggestion on its text ("Screens: classify N"), or from automation;
+  - it is **optional**: a bug without one is "Not set".
+- **Data:**
+  - `screens` (`project_id`, `name`, `name_key`, `description`, `keywords`, `match_ids`, `reference_path`, `sort_order`, `source` manual/automation/capture).
+  - `name_key` = lowercase with every run of non-word characters as one space. It is the same rule as aktrade's `dev_knowledge._norm` and `lib/bug-screen.ts::nameKey`, and is unique per project.
+  - `bugs.screen_id` (on delete set null) and `bugs.screen_hint` (a captured or sent name that matched no screen).
+  - `trg_bugs_check_screen` refuses another project's screen and clears the hint once a screen is set.
+  - Reference shots live in the private bucket `screen-shots`, at `<project id>/<screen id>-<stamp>.jpg`.
+- **Who can do what:**
+  - everyone who sees the project sees its screens (`can_see_project`);
+  - QA/admin write;
+  - developers can't change a bug's screen (0040's developer-rights trigger) or delete a screen. Deleting a screen clears it from bugs, which counts as a bug change.
+- **Pages:**
+  - **Screens tab** (`projects/[id]/screens`, `components/ScreensView.tsx`): a grid of reference shots with open-bug counts, plus "Not set". A screen's page shows its shot, details and bugs (each with its first image attachment). QA can add, edit (name, description, keywords, phone ids), reorder, merge into another screen, delete, and set the shot (upload, paste, or 📱 from the phone). `?screen=<id>` opens one.
+  - **Bugs page:** a Screen column (inline select, sortable), a filter, a card chip, bulk "Set screen…", an Excel "Screen" column, and "Screens: classify N" (`ClassifyScreenDialog`: suggestions pre-picked, captured names offered as new screens, closed bugs on request).
+  - **Drawer and Log a bug:** a Screen field (`ScreenPicker`). The suggestion is a "Use it" chip and is never picked by itself. "+ New screen" is there too. The drawer links to the screen's page.
+  - **Copy to iOS/Android** carries the screen by name, or as a hint.
+  - **Overview:** "Open bugs by screen".
+- **Suggestion** (`lib/bug-screen.ts::suggestScreen`):
+  - **Scoring:** the whole name counts 3, a name part ("Symbol detail - Market Depth" → "market depth") 2, a word 1, and keywords 2 (phrase) or 1 (word). Generic words (screen, tab, detail…) are ignored.
+  - **Bonus:** when every meaningful name word appears, the screen gains 2 per word, so the more specific screen wins.
+  - **Ties:** a tie gives nothing.
+  - **Checked** on AKD Trade Pro's 27 real screen names (10/10).
+- **Phone capture** (`lib/screens-client.ts::applyCapture`, QA/admin):
+  - **Matching:** the capture's screen name equals a screen's name, else its activity belongs to exactly **one** screen's `match_ids`. A shared activity (HomeActivity hosts 8 screens) never guesses.
+  - **Matched:** sets the bug's screen if it has none, remembers the activity, and gives a screen without a reference shot the capture's.
+  - **Unmatched:** the name goes into `screen_hint`.
+  - **aktrade:** `utils/bug_context.py` now names the screen from the house's screen map when one screen clearly wins, which also covers Flutter apps.
+- **Automation and Grok:** `POST /api/automation/screens` (the runner's screen maps) and a `screen` field on `bugs/export`, `failures` and Grok's bugs (`app/api/automation/CLAUDE.md`, `docs/grok-api.md`).
+- **Tested:**
+  - the migration on PGlite with a stub schema: 20 checks, including RLS by platform, the developer refusals, the same-project rule, storage paths, set-null on delete and audit (script `supabase/tests/0079_screens.test.mjs`);
+  - `tsc`;
+  - the suggestion check above.
+- **Live 2026-11-25:** 0079 applied in the SQL editor, deployed `4dfd69de`; AKD Trade Pro (27) and Aba Ali Habib (14) screens arrived from the runner. Apply 0079 **before** deploying any rebuild of an older checkout: the Bugs, Screens and Overview pages read `screens` and `bugs.screen_id`.
+
 ### Grok API: read and write (2026-11-19, migration 0072, decided with the user; 0072 applied 2026-11-19 in the SQL Editor, deployed `36bd0a73`; rollback `npx wrangler rollback 9deae33f-1546-4bca-9b58-645816880b5c`)
 Replaces "Grok never gets database access" (Import from WhatsApp, below) for this API only: the user asked for Grok to read and write directly.
 - **Routes** (`app/api/grok/**`, shared code `lib/grok-api.ts`, in `PUBLIC_PATHS`): `GET /api/grok` (key check + endpoint list + accepted values), `GET projects` (all, with versions and bug counts by status), `GET projects/{id|name|house}` (one, with all its bugs), `GET bugs` (filters, paged), `GET bugs/{id}` (+ comments), `POST bugs`, `PATCH bugs/{id}`, `POST bugs/{id}/comments`, `GET library`, `POST library`. Grok's guide: `docs/grok-api.md`.
@@ -368,6 +408,7 @@ Core tables (see `/supabase/schema.sql` for full DDL, types, and constraints):
   a check constraint, never both)
 - `notifications` — assignment / status_change / comment / sla_breach / retest_ready
 - `app_warnings`, `app_monitor_checks`, `app_monitor_config`, `target_api_rules`, `play_keys` (+ Vault), `play_key_apps`, `play_emails`, `play_versions`, `play_builds` — the cloud app monitor (migrations 0055/0056/0059)
+- `screens` — each project's app screens, with a reference shot; `bugs.screen_id` files a bug under one (migration 0079)
 - `sla_settings` — global default thresholds (project_id NULL) + per-project overrides,
   editable by Admins only
 

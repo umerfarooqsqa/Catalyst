@@ -16,11 +16,11 @@ export default async function ProjectOverview({
   const { projectId } = await params;
   const supabase = await createClient();
 
-  const [{ data: bugs }, { data: tasks }, { data: reqs }, { data: recent }] =
+  const [{ data: bugs }, { data: tasks }, { data: reqs }, { data: recent }, { data: screens }] =
     await Promise.all([
       supabase
         .from("bugs")
-        .select("id, severity, area, status, due_date")
+        .select("id, severity, area, status, due_date, screen_id")
         .eq("project_id", projectId),
       supabase.from("tasks").select("id, status").eq("project_id", projectId),
       supabase
@@ -33,6 +33,7 @@ export default async function ProjectOverview({
         .eq("project_id", projectId)
         .order("updated_at", { ascending: false })
         .limit(6),
+      supabase.from("screens").select("id, name").eq("project_id", projectId),
     ]);
 
   const openBugs = (bugs ?? []).filter(
@@ -53,6 +54,18 @@ export default async function ProjectOverview({
       bar: `h-full ${CATEGORY_BARS[c.color] ?? CATEGORY_BARS.slate}`,
     })),
     { label: "Not set", n: openBugs.filter((b) => !b.area).length, bar: "h-full bg-slate-300" },
+  ];
+  // Open bugs by screen (migration 0079): the 8 screens with the most, then the rest and Not set.
+  const perScreen = (screens ?? [])
+    .map((sc) => ({ id: sc.id, label: sc.name, n: openBugs.filter((b) => b.screen_id === sc.id).length }))
+    .filter((x) => x.n > 0)
+    .sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
+  const byScreen = [
+    ...perScreen.slice(0, 8),
+    ...(perScreen.length > 8
+      ? [{ id: "", label: `${perScreen.length - 8} other screens`, n: perScreen.slice(8).reduce((t, x) => t + x.n, 0) }]
+      : []),
+    { id: "none", label: "Not set", n: openBugs.filter((b) => !b.screen_id).length },
   ];
   const openTasks = (tasks ?? []).filter((t) => t.status !== "done").length;
 
@@ -114,6 +127,35 @@ export default async function ProjectOverview({
               </div>
             ))}
           </div>
+          {(screens ?? []).length > 0 && (
+            <>
+              <h2 className="mb-3 mt-5 text-sm font-semibold text-slate-700">Open bugs by screen</h2>
+              <div className="space-y-2">
+                {byScreen.map(({ id, label, n }) => (
+                  <div key={id || label} className="flex items-center gap-3">
+                    {id ? (
+                      <Link
+                        href={`/projects/${projectId}/screens?screen=${id}`}
+                        className="w-32 truncate text-xs text-slate-500 hover:text-brand-fg hover:underline"
+                        title={label}
+                      >
+                        {label}
+                      </Link>
+                    ) : (
+                      <div className="w-32 truncate text-xs text-slate-500">{label}</div>
+                    )}
+                    <div className="h-4 flex-1 overflow-hidden rounded-sm bg-grid-head">
+                      <div
+                        className={id === "none" ? "h-full bg-slate-300" : "h-full bg-blue-500"}
+                        style={{ width: `${openBugs.length ? (n / openBugs.length) * 100 : 0}%` }}
+                      />
+                    </div>
+                    <div className="w-6 text-right text-xs font-medium text-slate-700">{n}</div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
           <div className="mt-4 flex gap-2">
             <Link
               href={`/projects/${projectId}/bugs`}

@@ -189,9 +189,9 @@ export async function categoryId(v: unknown): Promise<string | null | { error: s
 /** The bug columns Grok reads, with names instead of ids. */
 export const BUG_SELECT =
   "id, title, description, steps_to_reproduce, severity, priority, status, area, source, recurring, occurrences, " +
-  "due_date, created_at, updated_at, closed_at, base_page_id, project_id, " +
+  "due_date, created_at, updated_at, closed_at, base_page_id, project_id, screen_id, screen_hint, " +
   "project:projects(name, platform, house_slug, house_group), release:releases(version), " +
-  "category:bug_categories(name), assignee:profiles!bugs_assignee_id_fkey(full_name)";
+  "category:bug_categories(name), assignee:profiles!bugs_assignee_id_fkey(full_name), screen:screens(name)";
 
 type Joined = { [k: string]: unknown };
 const one = (v: unknown): Joined | null => (Array.isArray(v) ? (v[0] ?? null) : ((v as Joined) ?? null));
@@ -209,6 +209,9 @@ export function shapeBug(b: Joined) {
     status: b.status,
     area: b.area,
     category: one(b.category)?.name ?? null,
+    // the app screen it happens on (migration 0079); screen_hint: a name not in the project's screens yet
+    screen: one(b.screen)?.name ?? null,
+    screen_hint: b.screen_hint ?? null,
     version: one(b.release)?.version ?? null,
     assignee: one(b.assignee)?.full_name ?? null,
     source: b.source,

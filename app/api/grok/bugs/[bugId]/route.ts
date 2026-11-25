@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { resolveScreen } from "@/lib/screens-server";
 import {
   BUG_SELECT,
   COMMENT_PREFIX,
@@ -76,7 +77,8 @@ type BugUpdate = Database["public"]["Tables"]["bugs"]["Update"];
 /**
  * PATCH /api/grok/bugs/{id}: change a bug, live at once. Any of
  *   status, severity, priority, title, description, steps_to_reproduce (or steps), area, category,
- *   version (an existing version of the bug's project, or its current one)
+ *   version (an existing version of the bug's project, or its current one),
+ *   screen (the app screen, by name; "" clears it; one the project doesn't have is kept as screen_hint)
  * plus note? (why; it goes in the change comment). The assignee is not changed here: the portal's
  * own assignment rules do that. Every change also leaves a "Grok: changed ..." comment on the bug.
  * -> {status: "updated" | "unchanged", changed: {field: {from, to}}, bug}
@@ -90,7 +92,7 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
   const bug = await loadBug(bugId);
   if (!bug) return bad(`no bug ${bugId}`, 404);
 
-  const allowed = new Set(["status", "severity", "priority", "title", "description", "steps_to_reproduce", "steps", "area", "category", "version", "note"]);
+  const allowed = new Set(["status", "severity", "priority", "title", "description", "steps_to_reproduce", "steps", "area", "category", "version", "screen", "note"]);
   const unknown = Object.keys(body).filter((k) => !allowed.has(k));
   if (unknown.length) return bad(`can't change: ${unknown.join(", ")} (allowed: ${[...allowed].filter((k) => k !== "steps").join(", ")})`);
 
@@ -163,6 +165,18 @@ export const PATCH = handle(async (req: Request, ctx: Ctx) => {
       const rel = await findRelease(proj, v);
       if ("error" in rel) return bad(rel.error, rel.status);
       set("version", shapeBug(bug).version, rel.version, () => (update.release_id = rel.id));
+    }
+  }
+
+  if (body.screen !== undefined) {
+    const from = shapeBug(bug).screen ?? shapeBug(bug).screen_hint;
+    const s = await resolveScreen(db(), String(bug.project_id), body.screen, false);
+    if (s.error) throw new Error(s.error);
+    const to = str(body.screen) || null;
+    if ((bug.screen_id ?? null) !== s.screen_id || (bug.screen_hint ?? null) !== s.screen_hint) {
+      update.screen_id = s.screen_id;
+      update.screen_hint = s.screen_hint;
+      changed.screen = { from: from ?? null, to };
     }
   }
 

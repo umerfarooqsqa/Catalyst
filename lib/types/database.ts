@@ -390,6 +390,8 @@ export type Database = {
           occurrences: number
           recurring: boolean
           release_id: string | null
+          screen_id: string | null
+          screen_hint: string | null
           source: string
           assignee_id: string | null
           base_page_id: string | null
@@ -419,6 +421,8 @@ export type Database = {
           occurrences?: number
           recurring?: boolean
           release_id?: string | null
+          screen_id?: string | null
+          screen_hint?: string | null
           source?: string
           assignee_id?: string | null
           base_page_id?: string | null
@@ -448,6 +452,8 @@ export type Database = {
           occurrences?: number
           recurring?: boolean
           release_id?: string | null
+          screen_id?: string | null
+          screen_hint?: string | null
           source?: string
           assignee_id?: string | null
           base_page_id?: string | null
@@ -527,6 +533,13 @@ export type Database = {
             columns: ["release_id"]
             isOneToOne: false
             referencedRelation: "releases"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bugs_screen_id_fkey"
+            columns: ["screen_id"]
+            isOneToOne: false
+            referencedRelation: "screens"
             referencedColumns: ["id"]
           },
           {
@@ -1696,6 +1709,70 @@ export type Database = {
             columns: ["project_id"]
             isOneToOne: false
             referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      screens: {
+        Row: {
+          id: string
+          project_id: string
+          name: string
+          name_key: string
+          description: string | null
+          keywords: string[]
+          match_ids: string[]
+          reference_path: string | null
+          reference_updated_at: string | null
+          sort_order: number
+          source: string
+          created_by: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          project_id: string
+          name: string
+          description?: string | null
+          keywords?: string[]
+          match_ids?: string[]
+          reference_path?: string | null
+          reference_updated_at?: string | null
+          sort_order?: number
+          source?: string
+          created_by?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          project_id?: string
+          name?: string
+          description?: string | null
+          keywords?: string[]
+          match_ids?: string[]
+          reference_path?: string | null
+          reference_updated_at?: string | null
+          sort_order?: number
+          source?: string
+          created_by?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "screens_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "screens_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
         ]

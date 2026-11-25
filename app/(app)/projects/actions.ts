@@ -263,3 +263,62 @@ export async function updateProjectVersion(formData: FormData) {
   if (error) throw new Error(error.message);
   revalidatePath(`/projects/${project_id}/settings`);
 }
+
+/**
+ * Screens (migration 0079): copies another project's screens into this one, names, descriptions,
+ * keywords, phone ids and reference shots. Screens this project already has (same name) are
+ * skipped. The white-label apps share most screens, so a new project can start from one.
+ */
+export async function copyScreensFrom(
+  projectId: string,
+  fromProjectId: string,
+): Promise<{ error?: string; copied?: number; skipped?: number }> {
+  const { userId, level } = await requireProfile();
+  if (!isManager(level)) return { error: "Only QA or an admin can copy screens." };
+  if (projectId === fromProjectId) return { error: "Pick another project." };
+  const supabase = await createClient();
+  const [{ data: source, error: sErr }, { data: mine }] = await Promise.all([
+    supabase
+      .from("screens")
+      .select("name, name_key, description, keywords, match_ids, reference_path, sort_order")
+      .eq("project_id", fromProjectId),
+    supabase.from("screens").select("name_key, sort_order").eq("project_id", projectId),
+  ]);
+  if (sErr) return { error: sErr.message };
+  if (!source?.length) return { error: "That project has no screens." };
+  const have = new Set((mine ?? []).map((s) => s.name_key));
+  const base = Math.max(0, ...(mine ?? []).map((s) => s.sort_order));
+  let copied = 0;
+  for (const s of source.sort((a, b) => a.sort_order - b.sort_order)) {
+    if (have.has(s.name_key)) continue;
+    const { data: created, error } = await supabase
+      .from("screens")
+      .insert({
+        project_id: projectId,
+        name: s.name,
+        description: s.description,
+        keywords: s.keywords,
+        match_ids: s.match_ids,
+        sort_order: base + s.sort_order + 1,
+        source: "manual",
+        created_by: userId,
+      })
+      .select("id")
+      .single();
+    if (error) return { error: error.message, copied, skipped: source.length - copied };
+    copied++;
+    if (s.reference_path) {
+      const to = `${projectId}/${created.id}-${Date.now()}.jpg`;
+      const { error: cpErr } = await supabase.storage.from("screen-shots").copy(s.reference_path, to);
+      if (!cpErr) {
+        await supabase
+          .from("screens")
+          .update({ reference_path: to, reference_updated_at: new Date().toISOString() })
+          .eq("id", created.id);
+      }
+    }
+  }
+  revalidatePath(`/projects/${projectId}/screens`);
+  revalidatePath(`/projects/${projectId}/bugs`);
+  return { copied, skipped: source.length - copied };
+}
