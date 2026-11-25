@@ -17,7 +17,7 @@ import { capturePhone, listPhones, type Phone } from "@/lib/phone-screenshot";
 import { attachBugContext, captureBugContext } from "@/lib/bug-context";
 import ScreenPicker from "@/components/ScreenPicker";
 import { nameKey, type ScreenOption } from "@/lib/bug-screen";
-import { applyCapture } from "@/lib/screens-client";
+import { applyCapture, createScreen } from "@/lib/screens-client";
 import BugComments from "@/components/BugComments";
 import AttachmentGallery from "@/components/AttachmentGallery";
 import { useDesktop } from "@/lib/phone-helper-available";
@@ -296,7 +296,17 @@ export default function BugDrawer({
   }
 
   // The screen it happens on (migration 0079).
-  const screenOf = screens.find((s) => s.id === bug.screen_id) ?? null;
+  // screens added here ("+ Add new screen…") show at once, before the page reloads the list
+  const [addedScreens, setAddedScreens] = useState<ScreenOption[]>([]);
+  const allScreens = [...screens, ...addedScreens.filter((a) => !screens.some((s) => s.id === a.id))];
+  const screenOf = allScreens.find((s) => s.id === bug.screen_id) ?? null;
+  async function addScreen(name: string) {
+    setErr(null);
+    const { screen, error } = await createScreen(createClient(), bug.project_id, name, { created_by: userId });
+    if (error) setErr(error);
+    if (screen) setAddedScreens((list) => [...list, screen]);
+    return screen;
+  }
   async function setScreen(screen_id: string | null) {
     setErr(null);
     const { error } = await createClient().from("bugs").update({ screen_id }).eq("id", bug.id);
@@ -571,9 +581,10 @@ export default function BugDrawer({
             {editable ? (
               <ScreenPicker
                 className="min-w-[14rem] flex-1 py-1 text-[13px]"
-                screens={screens}
+                screens={allScreens}
                 value={bug.screen_id}
                 onChange={setScreen}
+                onCreate={addScreen}
               />
             ) : (
               <span className="text-slate-800">

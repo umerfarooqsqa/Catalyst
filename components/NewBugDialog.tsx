@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { attachBugContext, captureBugContext, pathAsSteps } from "@/lib/bug-context";
 import ScreenPicker from "@/components/ScreenPicker";
 import { SCREEN_SELECT, sortScreens, type ScreenOption } from "@/lib/bug-screen";
-import { applyCapture } from "@/lib/screens-client";
+import { applyCapture, createScreen } from "@/lib/screens-client";
 import { usePhoneHelper } from "@/lib/phone-helper-available";
 import { Button, Badge, cx } from "@/components/ui";
 import DueInput from "@/components/DueInput";
@@ -85,7 +85,7 @@ export default function NewBugDialog({
   const [dueIso, setDueIso] = useState<string | null>(null);
   const [dueErr, setDueErr] = useState<string | null>(null);
   const [basePageId, setBasePageId] = useState<string | null>(null);
-  // The screen it happens on (migration 0079): optional, a plain dropdown of the project's screens.
+  // The screen it happens on (migration 0079): optional, a dropdown of the project's screens (+ add a new one).
   const [screens, setScreens] = useState<ScreenOption[]>([]);
   const [screenId, setScreenId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -205,6 +205,14 @@ export default function NewBugDialog({
   useEffect(() => {
     if (!areaTouched) setArea(autoArea?.area ?? null);
   }, [autoArea, areaTouched]);
+
+  // "+ Add new screen…" in the Screen dropdown: adds it to the project and picks it
+  async function addScreen(name: string) {
+    const { screen, error: e } = await createScreen(createClient(), projectId, name, { created_by: userId });
+    if (e) setError(e);
+    if (screen) setScreens((list) => (list.some((x) => x.id === screen.id) ? list : sortScreens([...list, screen])));
+    return screen;
+  }
 
   function applyCategoryTemplate(id: string) {
     setCategoryId(id);
@@ -475,6 +483,7 @@ export default function NewBugDialog({
               screens={screens}
               value={screenId}
               onChange={setScreenId}
+              onCreate={addScreen}
             />
           </div>
 

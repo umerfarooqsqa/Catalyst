@@ -297,7 +297,7 @@ Asked for by the user: "add screens section in bug portal. every screen is saved
 - **Pages:**
   - **Screens tab** (`projects/[id]/screens`, `components/ScreensView.tsx`): a grid of reference shots with open-bug counts, plus "Not set". A screen's page shows its shot, details and bugs (each with its first image attachment). QA can add, edit (name, description, keywords, phone ids), reorder, merge into another screen, delete, and set the shot (upload, paste, or 📱 from the phone). `?screen=<id>` opens one.
   - **Bugs page:** a Screen column (inline select, sortable), a filter, a card chip, bulk "Set screen…", an Excel "Screen" column, and "Screens: classify N" (`ClassifyScreenDialog`: suggestions pre-picked, captured names offered as new screens, closed bugs on request).
-  - **Drawer and Log a bug:** a plain Screen dropdown (`ScreenPicker`): "Not set" plus the project's screens (2026-11-25, asked by the user: "simply add dropdown"; the suggestion chip and "+ New screen" were removed, screens are added on the Screens tab). The drawer links to the screen's page.
+  - **Drawer and Log a bug:** a plain Screen dropdown (`ScreenPicker`): "Not set", the project's screens and, for QA/admin, "+ Add new screen…", which opens a name box and picks the new screen at once (2026-11-25, asked by the user: "simply add dropdown", then "we should be able to add screen when filing a bug or editing it"; no suggestion chip). The drawer links to the screen's page.
   - **Copy to iOS/Android** carries the screen by name, or as a hint.
   - **Overview:** "Open bugs by screen".
 - **Suggestion** (`lib/bug-screen.ts::suggestScreen`):
