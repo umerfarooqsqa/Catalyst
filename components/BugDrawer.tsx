@@ -16,8 +16,8 @@ import { fmtDateTime, titleCase } from "@/lib/format";
 import { capturePhone, listPhones, type Phone } from "@/lib/phone-screenshot";
 import { attachBugContext, captureBugContext } from "@/lib/bug-context";
 import ScreenPicker from "@/components/ScreenPicker";
-import { nameKey, suggestScreen, type ScreenOption } from "@/lib/bug-screen";
-import { applyCapture, createScreen } from "@/lib/screens-client";
+import { nameKey, type ScreenOption } from "@/lib/bug-screen";
+import { applyCapture } from "@/lib/screens-client";
 import BugComments from "@/components/BugComments";
 import AttachmentGallery from "@/components/AttachmentGallery";
 import { useDesktop } from "@/lib/phone-helper-available";
@@ -297,21 +297,12 @@ export default function BugDrawer({
 
   // The screen it happens on (migration 0079).
   const screenOf = screens.find((s) => s.id === bug.screen_id) ?? null;
-  const screenSuggestion = bug.screen_id
-    ? null
-    : suggestScreen(`${bug.title} ${bug.description ?? ""} ${bug.steps_to_reproduce ?? ""}`, screens);
   async function setScreen(screen_id: string | null) {
     setErr(null);
     const { error } = await createClient().from("bugs").update({ screen_id }).eq("id", bug.id);
     if (error) setErr(error.message);
     else onChanged();
   }
-  async function addScreen(name: string) {
-    const { screen, error } = await createScreen(createClient(), bug.project_id, name, { created_by: userId });
-    if (error) setErr(error);
-    return screen;
-  }
-
   async function setAssignee(assignee_id: string | null) {
     setErr(null);
     const supabase = createClient();
@@ -575,27 +566,24 @@ export default function BugDrawer({
                 )}
             </section>
           )}
-          <section className="flex flex-wrap items-start gap-2 text-xs text-slate-600">
-            <span className="mt-1.5 font-medium">Screen:</span>
+          <section className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+            <span className="font-medium">Screen:</span>
             {editable ? (
               <ScreenPicker
-                className="min-w-[14rem] flex-1 [&_select]:py-1 [&_select]:text-[13px]"
+                className="min-w-[14rem] flex-1 py-1 text-[13px]"
                 screens={screens}
                 value={bug.screen_id}
                 onChange={setScreen}
-                onCreate={addScreen}
-                suggestion={screenSuggestion}
-                hint={bug.screen_hint}
               />
             ) : (
-              <span className="mt-1.5 text-slate-800">
+              <span className="text-slate-800">
                 {screenOf?.name ?? (bug.screen_hint ? `not set (captured on ${bug.screen_hint})` : "not set")}
               </span>
             )}
             {screenOf && (
               <a
                 href={`/projects/${bug.project_id}/screens?screen=${screenOf.id}`}
-                className="mt-1.5 text-brand hover:underline"
+                className="text-brand hover:underline"
               >
                 Screen&apos;s bugs ↗
               </a>
