@@ -125,6 +125,19 @@ rewrite.
 - **Tested:** tsc; 0077 + 0078 on PGlite (apply twice, values allowed, unknown refused, role seeded once); the new main-list filter returns the same 82 live projects as before (read-only).
 - **Deploy order:** apply 0077 then 0078 first. Until then the pages and sidebar work, but creating a Web Tradecast project or library entry fails on the platform check.
 
+### Crashlytics / Automation Testing / Manual Testing sections (2026-11-26, migration 0081, decided with the user)
+- **What:** the user asked for "separate projects for crashlytics combining firebase and google, and separate for automation testing and separate for manual testing". Decided: **three sidebar sections** (group "Testing"), each listing every Android/iOS app; an app's page there shows only that kind of bug. **Bugs stay in the house's one project** (routing, developers, versions, emails unchanged), and the project's Bugs page still shows them all. Definitions: `lib/test-sections.ts`.
+- **Crashlytics** (`/crashlytics`, `/crashlytics/[projectId]`): Firebase Crashlytics + Google Play vitals together.
+  - **Front page:** per app, critical and open crash cards (`app_warnings` sources `crashlytics`/`vitals`), open crash bugs, the latest crash and ANR rate against Google's limit, and which monitors watch it (Firebase / Google Play).
+  - **App page:** the 30-day crash and ANR rate trend (`components/VitalsTrend.tsx`, two small charts with Google's limit as a reference line, hover per day, table view; Android only), every open crash card through My Queue's `AppWarningsSection` (now loaded by the shared `lib/app-warning-cards.ts::loadWarningCards`, which My Queue uses too), and the bugs those cards were filed as (`app_warnings.bug_id`).
+  - **History (0081):** `app_vitals_history` (project, day, `crash_rate`/`anr_rate`, rate, users). The vitals check (`lib/monitor/run.ts::saveRateHistory`) upserts the last 30 days of each rate on every run (one extra Google request per rate); best effort, so the check carries on without the table. Read like the crash cards: not developers, only visible projects.
+- **Automation Testing** (`/automation-testing`): bugs with `source = 'automation'` and the runner's latest runs (`automation_runs` via `releases`).
+- **Manual Testing** (`/manual-testing`): bugs with `source` `manual` or `whatsapp` (QA's own and the WhatsApp imports). "New bug" works only here; the other two hide it (`BugBoard`'s new `scope` prop: title, note, `allowNew`).
+- **Who sees them:** Crashlytics and Automation Testing follow the database's rules for developers (contributor level: no crash cards, 0056; no automation, 0036), via `canSeeAutomation`. Manual Testing is for everyone. Only in the main area (not Tradecast / Web Tradecast).
+- **Shared loader:** `lib/project-bugs.ts::loadBugBoard(projectId, {sources | ids})` builds BugBoard's props for the project Bugs page and all three sections.
+- **Counts:** `bug_section_counts(sources)` (0081, SECURITY INVOKER, so bugs' RLS applies) returns one row per app and status instead of every bug, which also stays under the API's 1,000-row cap.
+- **Deploy order:** apply 0081 **before** deploying: the two front pages count through `bug_section_counts` and would show zeros without it.
+
 ### Project developer + My Queue actions (2026-09-29, migration 0035; applied and deployed as `80ca7b9a-418c-41e9-9cba-8ed653c51efa`, rollback `npx wrangler rollback 00db2094-2ea6-4832-a887-f4fcfa5c5108`)
 - **"Project developer"** bar on the Bugs page (QA/admin pick one; others see the name). It calls `assign_project_developer(project, developer)`, a SECURITY INVOKER function that is QA/admin only. It:
   - sets `projects.assigned_developer_id`;
@@ -409,6 +422,7 @@ Core tables (see `/supabase/schema.sql` for full DDL, types, and constraints):
 - `notifications` — assignment / status_change / comment / sla_breach / retest_ready
 - `app_warnings`, `app_monitor_checks`, `app_monitor_config`, `target_api_rules`, `play_keys` (+ Vault), `play_key_apps`, `play_emails`, `play_versions`, `play_builds` — the cloud app monitor (migrations 0055/0056/0059)
 - `screens` — each project's app screens, with a reference shot; `bugs.screen_id` files a bug under one (migration 0079)
+- `network_runs` — the runner's network-test runs per project (suite, verdict, checks against its limits, scenarios, background data, hosts; migration 0080), written only by `POST /api/automation/network`
 - `sla_settings` — global default thresholds (project_id NULL) + per-project overrides,
   editable by Admins only
 
@@ -422,7 +436,6 @@ already-copied bugs. This applies whether the source entry is a `master_bug` or 
 `client_requirement` row. This was an explicit product decision, not an oversight.
 
 ### Same headings, everywhere
-- `network_runs` — the runner's network-test runs per project (suite, verdict, checks against its limits, scenarios, background data, hosts; migration 0080), written only by `POST /api/automation/network`
 
 `bugs` and `base_page` share the same core columns (title, description,
 steps_to_reproduce, severity, category_id, tags where applicable) by design, so that:
@@ -548,6 +561,7 @@ the moment it is applied, before any deploy.**
 ### aktrade automation connection
 The API the aktrade test runner uses (`app/api/automation/**`: shared-secret auth `AUTOMATION_INGEST_SECRET` via `checkAutomationSecret`, service role) with its routes, runners, jobs, house mapping and history: `app/api/automation/CLAUDE.md`, which loads when working there.
 - **Assisted, not automatic (decided):** the portal exposes bug data and queues only the jobs a person asked for. Never build unattended test generation or execution on it: the trading API it connects to can reach real withdrawals and password changes.
+- **Network tests (2026-11-25, migration 0080, decided with the user):** the runner sends each network-test run (Market Depth latency, bad-network recovery, background data use) with its verdict against the runner's own limits. A failed limit is an app warning (source `network_<check>`, Not critical, cleared by the next passing run); the project's Automation tab lists the runs (`components/NetworkRuns.tsx`) with "File as bug" per failed check (`app/api/projects/[projectId]/network/[runId]/file-bug`, key `network:<run>:<check>`). Nothing is filed by itself. Details: `app/api/automation/CLAUDE.md`.
 - **Auto-test reports (2026-09-30, migration 0039):** a whole-app auto-test is started only by a person on the runner PC (aktrade Development Portal), never from here (re-confirmed with the user 2026-09-30). The portal only receives its report (`automation_reports`) and shows it on the project's Automation tab. A finding becomes a bug only when a QA/admin clicks "File as bug". Details: `app/api/automation/CLAUDE.md`.
 - **App warnings (2026-10-26, migration 0056):** every warning about an Android app (Play releases, Android vitals, target API deadlines, portal state, Play Console emails) is checked in the cloud (pg_cron → `/api/monitor/run`, keys in Supabase Vault) and serious problems are shown as cards in My Queue (plus bell and email) for the **App health** role category only (migration 0058); a card stays until a person closes it. Set up on Admin → Google Play. Details: `app/api/automation/CLAUDE.md`.
 - **Every project may use "Send to automation" (decided)**, including projects with no house. Don't add a restriction without asking.
@@ -561,7 +575,6 @@ Android app and a bug tracked for the iOS app are different rows in different pr
 they can legitimately diverge (an iOS-only crash isn't an Android bug). aktrade automation is
 Android-only today, so nothing here changes the automation connection above — it only affects
 how bugs are organized in catalyst.
-- **Network tests (2026-11-25, migration 0080, decided with the user):** the runner sends each network-test run (Market Depth latency, bad-network recovery, background data use) with its verdict against the runner's own limits. A failed limit is an app warning (source `network_<check>`, Not critical, cleared by the next passing run); the project's Automation tab lists the runs (`components/NetworkRuns.tsx`) with "File as bug" per failed check (`app/api/projects/[projectId]/network/[runId]/file-bug`, key `network:<run>:<check>`). Nothing is filed by itself. Details: `app/api/automation/CLAUDE.md`.
 
 - **`projects.platform`** (`'android' | 'ios'`, nullable) and **`projects.house_group`**
   (nullable, non-unique) — migration `0023_android_ios_sub_projects.sql`. `house_group` is the

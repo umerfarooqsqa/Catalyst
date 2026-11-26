@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useCallback, useRef } from "react";
+import { useEffect, useMemo, useState, useCallback, useRef, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -73,6 +73,12 @@ type Props = {
   email?: { settings: EmailSettings | null; stats: EmailStats | null } | null;
   /** The project's screens (migration 0079), in their set order. */
   screens?: ScreenOption[];
+  /**
+   * The board shows one kind of bug (the Crashlytics / Automation Testing / Manual Testing
+   * sections, 2026-11-26): its title, a line saying which bugs these are, and whether "New bug"
+   * belongs here (a manual bug logged from the Crashlytics view would vanish from it).
+   */
+  scope?: { title: string; note?: ReactNode; allowNew?: boolean };
 };
 
 type SortKey = "title" | "severity" | "area" | "screen" | "priority" | "status" | "due_date" | "created_at";
@@ -100,7 +106,9 @@ export default function BugBoard({
   projectDevelopers = NO_DEVELOPERS,
   email = null,
   screens = [],
+  scope,
 }: Props) {
+  const allowNew = scope?.allowNew ?? true;
   const router = useRouter();
   const params = useSearchParams();
   const isMobile = useIsMobile();
@@ -395,7 +403,7 @@ export default function BugBoard({
       const el = e.target as HTMLElement;
       if (["INPUT", "TEXTAREA", "SELECT"].includes(el?.tagName)) return;
       if (drawerId || showNew) return;
-      if (e.key === "n" && canCreateBugs(role)) {
+      if (e.key === "n" && canCreateBugs(role) && allowNew) {
         e.preventDefault();
         setShowNew(true);
       } else if (e.key === "d" && selected.size > 0 && isManager(role)) {
@@ -570,9 +578,10 @@ export default function BugBoard({
   return (
     <div>
       <PageHeader
-        title="Bugs"
+        title={scope?.title ?? "Bugs"}
         subtitle={
           <>
+            {scope?.note && <span className="mb-0.5 block">{scope.note}</span>}
             {filtered.length} rows
             <span className="hidden sm:inline"> · click a cell then use arrow keys · Enter to edit.</span>{" "}
             {isManager(role) && (
@@ -599,7 +608,7 @@ export default function BugBoard({
             <Button variant="secondary" onClick={doExport} disabled={exporting !== null}>
               {exporting ?? "Export .xlsx"}
             </Button>
-            {canCreateBugs(role) && (
+            {canCreateBugs(role) && allowNew && (
               <Button
                 onClick={() => setShowNew(true)}
                 className="hidden sm:inline-flex"
@@ -1461,7 +1470,7 @@ export default function BugBoard({
         />
       )}
 
-      {canCreateBugs(role) && (
+      {canCreateBugs(role) && allowNew && (
         <Fab label="Report a bug" onClick={() => setShowNew(true)} />
       )}
     </div>

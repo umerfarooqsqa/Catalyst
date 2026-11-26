@@ -1190,6 +1190,41 @@ export type Database = {
         }
         Relationships: []
       }
+      app_vitals_history: {
+        Row: {
+          day: string
+          metric: string
+          project_id: string
+          rate: number
+          updated_at: string
+          users: number | null
+        }
+        Insert: {
+          day: string
+          metric: string
+          project_id: string
+          rate: number
+          updated_at?: string
+          users?: number | null
+        }
+        Update: {
+          day?: string
+          metric?: string
+          project_id?: string
+          rate?: number
+          updated_at?: string
+          users?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "app_vitals_history_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       app_warnings: {
         Row: {
           action_url: string | null
@@ -2369,6 +2404,14 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      bug_section_counts: {
+        Args: { p_sources: string[] }
+        Returns: {
+          n: number
+          project_id: string
+          status: string
+        }[]
+      }
       app_warnings_sync: {
         Args: { p_project: string; p_source: string; p_items: Json; p_clear?: boolean }
         Returns: Json

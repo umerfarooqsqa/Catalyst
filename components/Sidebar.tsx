@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { cx } from "@/components/ui";
 import type { Project, RoleLevel } from "@/lib/types/models";
 import { canAdminister, canSeeAutomation, canManageProjects } from "@/lib/permissions";
+import { canSeeSection } from "@/lib/test-sections";
 import AndroidAppButton from "@/components/AndroidAppButton";
 import { forgetPushOnThisDevice } from "@/lib/push-client";
 import { isSeparateArea, isTradecast, isWebTradecast, seesMain, seesTradecast, seesWebTradecast } from "@/lib/tradecast";
@@ -23,6 +24,8 @@ const I = {
   tag: "M2.5 2.5h5L14 9l-4.5 4.5L3 7V2.5zM5 5a.6.6 0 1 0 0-1.2A.6.6 0 0 0 5 5z",
   play: "M5 3.2v9.6L12.5 8z",
   signal: "M2.5 12.5 6 8l2.5 2.5L13.5 4M10.5 4h3v3",
+  bolt: "M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z",
+  clipboard: "M5.5 2.5h5v2h-5zM4.5 3.5H3v10h10v-10h-1.5M5.5 9l1.8 1.8L10.5 7.5",
 } as const;
 
 function Icon({ d }: { d: string }) {
@@ -149,6 +152,16 @@ export default function Sidebar({
         {main && <NavLink href="/master-library" label="Bug Library" icon="library" />}
         {canSeeAutomation(level) && <NavLink href="/automation" label="Automation" icon="robot" />}
         <NavLink href="/notifications" label="Notifications" icon="bell" />
+
+        {/* one kind of bug each, across every app (lib/test-sections.ts, 2026-11-26) */}
+        {main && (
+          <>
+            <SectionLabel>Testing</SectionLabel>
+            {canSeeSection("crashlytics", level) && <NavLink href="/crashlytics" label="Crashlytics" icon="bolt" />}
+            {canSeeSection("automation", level) && <NavLink href="/automation-testing" label="Automation Testing" icon="robot" />}
+            <NavLink href="/manual-testing" label="Manual Testing" icon="clipboard" />
+          </>
+        )}
 
         {main && (
           <>

@@ -407,7 +407,11 @@ async function checkPlay(c: Claim, cfg: Config): Promise<CheckResult> {
 // ── the 'vitals' check ─────────────────────────────────────────────────────────────────────
 
 type Ymd = { year: number; month: number; day: number };
-type MetricRow = { dimensions?: { dimension: string; stringValue?: string; valueLabel?: string }[]; metrics?: { metric: string; decimalValue?: { value?: string } }[] };
+type MetricRow = {
+  startTime?: Ymd;
+  dimensions?: { dimension: string; stringValue?: string; valueLabel?: string }[];
+  metrics?: { metric: string; decimalValue?: { value?: string } }[];
+};
 
 const LA = { id: "America/Los_Angeles" };
 const shift = (d: Ymd, days: number): Ymd => {
@@ -438,6 +442,43 @@ async function queryDay(token: string, pkg: string, set: string, end: Ymd, metri
     },
   });
   return res.rows ?? [];
+}
+
+/** Days of crash / ANR rate history kept fresh on every vitals check (app_vitals_history, 0081). */
+const HISTORY_DAYS = 30;
+
+/**
+ * The last HISTORY_DAYS days of one rate, overall, into app_vitals_history for the Crashlytics
+ * section's trend (0081). One Google request. Upserted, so a day Google revises is corrected.
+ * Best effort: until 0081 is applied, or when Google answers oddly, the check itself carries on.
+ */
+async function saveRateHistory(token: string, projectId: string, pkg: string, set: string, metricName: string,
+                               kind: string, latest: Ymd): Promise<void> {
+  const res = await gcall<{ rows?: MetricRow[] }>(token, `${REP}/apps/${pkg}/${set}:query`, {
+    body: {
+      timelineSpec: {
+        aggregationPeriod: "DAILY",
+        startTime: { ...shift(latest, -HISTORY_DAYS), timeZone: LA },
+        endTime: { ...latest, timeZone: LA },
+      },
+      metrics: [metricName, "distinctUsers"],
+      pageSize: 1000,
+    },
+  });
+  const rows = (res.rows ?? [])
+    .filter((r) => r.startTime && r.metrics?.some((m) => m.metric === metricName && m.decimalValue?.value != null))
+    .map((r) => ({
+      project_id: projectId,
+      day: ymdText(r.startTime as Ymd),
+      metric: kind,
+      rate: metric(r, metricName),
+      users: Math.round(metric(r, "distinctUsers")) || null,
+      updated_at: new Date().toISOString(),
+    }));
+  if (rows.length) {
+    const { error } = await db().from("app_vitals_history").upsert(rows, { onConflict: "project_id,metric,day" });
+    if (error) console.warn(`app_vitals_history: ${error.message}`);
+  }
 }
 
 async function checkVitals(c: Claim, cfg: Config): Promise<CheckResult> {
@@ -476,6 +517,11 @@ async function checkVitals(c: Claim, cfg: Config): Promise<CheckResult> {
       reached++;
       const upTo = ymdText(shift(day, -1));
       const [overall] = await queryDay(token, c.package, r.set, day, [r.metric, "distinctUsers"]);
+      if (r.kind === "crash_rate" || r.kind === "anr_rate") {
+        await saveRateHistory(token, c.project_id, c.package, r.set, r.metric, r.kind, day).catch((e) =>
+          console.warn(`vitals history (${r.kind}): ${e instanceof Error ? e.message : String(e)}`),
+        );
+      }
       if (overall) {
         const w = rateWarning({
           kind: r.kind, what: r.what, rate: metric(overall, r.metric), limit: r.limit, early,
