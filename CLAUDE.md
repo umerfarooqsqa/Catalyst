@@ -136,7 +136,7 @@ rewrite.
 - **Who sees them:** Crashlytics and Automation Testing follow the database's rules for developers (contributor level: no crash cards, 0056; no automation, 0036), via `canSeeAutomation`. Manual Testing is for everyone. Only in the main area (not Tradecast / Web Tradecast).
 - **Shared loader:** `lib/project-bugs.ts::loadBugBoard(projectId, {sources | ids})` builds BugBoard's props for the project Bugs page and all three sections.
 - **Counts:** `bug_section_counts(sources)` (0081, SECURITY INVOKER, so bugs' RLS applies) returns one row per app and status instead of every bug, which also stays under the API's 1,000-row cap.
-- **Deploy order:** apply 0081 **before** deploying: the two front pages count through `bug_section_counts` and would show zeros without it.
+- **Live (2026-11-26):** 0080 + 0081 applied in the SQL editor, deployed `0a0ac8ec`. Apply 0081 before deploying an older checkout: the two front pages count through `bug_section_counts`.
 
 ### Project developer + My Queue actions (2026-09-29, migration 0035; applied and deployed as `80ca7b9a-418c-41e9-9cba-8ed653c51efa`, rollback `npx wrangler rollback 00db2094-2ea6-4832-a887-f4fcfa5c5108`)
 - **"Project developer"** bar on the Bugs page (QA/admin pick one; others see the name). It calls `assign_project_developer(project, developer)`, a SECURITY INVOKER function that is QA/admin only. It:
