@@ -11,7 +11,8 @@ import { canSeeAutomation } from "@/lib/permissions";
  *  - Automation Testing: bugs filed by the aktrade runner (source 'automation') and its runs.
  *  - Manual Testing: bugs QA logged by hand ('manual') or imported from WhatsApp ('whatsapp').
  * Crashlytics and Automation Testing follow the database's rules for developers (contributor
- * level): crash cards (0056) and automation (0036) are hidden from them.
+ * level): crash cards are hidden from them unless they are in the App health role category
+ * (0056 + 0058, in_app_health()), and automation is hidden from all of them (0036).
  */
 export type SectionKey = "crashlytics" | "automation" | "manual";
 
@@ -46,6 +47,11 @@ export const BUG_SOURCES: Record<Exclude<SectionKey, "crashlytics">, string[]> =
   manual: ["manual", "whatsapp"],
 };
 
-export function canSeeSection(key: SectionKey, level: RoleLevel): boolean {
-  return key === "manual" ? true : canSeeAutomation(level);
+/** Who is looking: their role level and role categories (profiles.skills). */
+export type SectionViewer = { level: RoleLevel; skills?: string[] | null };
+
+export function canSeeSection(key: SectionKey, v: SectionViewer): boolean {
+  if (key === "manual") return true;
+  if (key === "crashlytics") return canSeeAutomation(v.level) || (v.skills ?? []).includes("app_health");
+  return canSeeAutomation(v.level);
 }

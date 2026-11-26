@@ -22,6 +22,7 @@ export default async function AppLayout({
       projects={projects}
       userPlatform={userPlatform}
       level={level}
+      skills={profile.skills}
       roleLabel={profile.roles?.label ?? "Viewer"}
       fullName={profile.full_name}
     >

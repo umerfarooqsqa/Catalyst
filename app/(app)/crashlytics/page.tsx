@@ -12,8 +12,8 @@ const pct = (v: number) => `${(v * 100).toFixed(2)}%`;
 
 /** Crashlytics: every app with its Firebase Crashlytics + Google Play vitals picture. */
 export default async function CrashlyticsPage() {
-  const { level } = await requireProfile();
-  if (!canSeeSection("crashlytics", level)) redirect("/manual-testing");
+  const { level, profile } = await requireProfile();
+  if (!canSeeSection("crashlytics", { level, skills: profile.skills })) redirect("/manual-testing");
   const supabase = await createClient();
   const projects = mainApps(await getProjects());
   const ids = projects.map((p) => p.id);

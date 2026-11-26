@@ -13,8 +13,9 @@ export const dynamic = "force-dynamic";
 /** One app's automation: the runner's latest runs, then the bugs it filed. */
 export default async function AutomationTestingAppPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
-  const { level } = await requireProfile();
-  if (!canSeeSection("automation", level)) redirect(`/manual-testing/${projectId}`);
+  const { level, profile } = await requireProfile();
+  const viewer = { level, skills: profile.skills };
+  if (!canSeeSection("automation", viewer)) redirect(`/manual-testing/${projectId}`);
   const supabase = await createClient();
   const [{ project, board }, { data: runs }] = await Promise.all([
     loadBugBoard(projectId, { sources: BUG_SOURCES.automation }),
@@ -27,7 +28,7 @@ export default async function AutomationTestingAppPage({ params }: { params: Pro
   ]);
   return (
     <div>
-      <SectionAppNav section="automation" projectId={projectId} projectName={project.name} level={level} />
+      <SectionAppNav section="automation" projectId={projectId} projectName={project.name} viewer={viewer} />
       <Card className="mb-4 overflow-x-auto p-4">
         <h2 className="mb-2 text-sm font-semibold text-slate-800">Latest runs</h2>
         {(runs ?? []).length === 0 ? (

@@ -19,8 +19,9 @@ export const dynamic = "force-dynamic";
  */
 export default async function CrashlyticsAppPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
-  const { userId, level } = await requireProfile();
-  if (!canSeeSection("crashlytics", level)) redirect(`/manual-testing/${projectId}`);
+  const { userId, level, profile } = await requireProfile();
+  const viewer = { level, skills: profile.skills };
+  if (!canSeeSection("crashlytics", viewer)) redirect(`/manual-testing/${projectId}`);
   const supabase = await createClient();
   const [filed, cards, history, limits] = await Promise.all([
     crashBugIds(supabase, projectId),
@@ -33,7 +34,7 @@ export default async function CrashlyticsAppPage({ params }: { params: Promise<{
 
   return (
     <div>
-      <SectionAppNav section="crashlytics" projectId={projectId} projectName={project.name} level={level} />
+      <SectionAppNav section="crashlytics" projectId={projectId} projectName={project.name} viewer={viewer} />
 
       <Card className="mb-4 p-4">
         <h2 className="mb-2 text-sm font-semibold text-slate-800">Google Play crash and ANR rates, last 30 days</h2>

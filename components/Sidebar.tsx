@@ -50,6 +50,7 @@ export default function Sidebar({
   projects,
   userPlatform,
   level,
+  skills = null,
   roleLabel,
   fullName,
   onNavigate,
@@ -59,6 +60,8 @@ export default function Sidebar({
   /** null = every platform; 'tradecast' / 'web_tradecast' = only that area (0064 / 0077) */
   userPlatform: string | null;
   level: RoleLevel;
+  /** role categories (profiles.skills): App health members see Crashlytics (0058) */
+  skills?: string[] | null;
   roleLabel: string;
   fullName: string;
   onNavigate?: () => void;
@@ -157,8 +160,8 @@ export default function Sidebar({
         {main && (
           <>
             <SectionLabel>Testing</SectionLabel>
-            {canSeeSection("crashlytics", level) && <NavLink href="/crashlytics" label="Crashlytics" icon="bolt" />}
-            {canSeeSection("automation", level) && <NavLink href="/automation-testing" label="Automation Testing" icon="robot" />}
+            {canSeeSection("crashlytics", { level, skills }) && <NavLink href="/crashlytics" label="Crashlytics" icon="bolt" />}
+            {canSeeSection("automation", { level }) && <NavLink href="/automation-testing" label="Automation Testing" icon="robot" />}
             <NavLink href="/manual-testing" label="Manual Testing" icon="clipboard" />
           </>
         )}

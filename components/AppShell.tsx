@@ -16,6 +16,7 @@ export default function AppShell({
   projects,
   userPlatform,
   level,
+  skills = null,
   roleLabel,
   fullName,
   children,
@@ -25,6 +26,8 @@ export default function AppShell({
   /** null = every platform; 'tradecast' / 'web_tradecast' = only that area (0064 / 0077) */
   userPlatform: string | null;
   level: RoleLevel;
+  /** role categories (profiles.skills), for the sidebar's Crashlytics link (App health, 0058) */
+  skills?: string[] | null;
   roleLabel: string;
   fullName: string;
   children: React.ReactNode;
@@ -88,6 +91,7 @@ export default function AppShell({
           projects={projects}
           userPlatform={userPlatform}
           level={level}
+          skills={skills}
           roleLabel={roleLabel}
           fullName={fullName}
           onNavigate={() => setMobileOpen(false)}

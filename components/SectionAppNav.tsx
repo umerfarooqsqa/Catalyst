@@ -1,19 +1,18 @@
 import Link from "next/link";
 import { cx } from "@/components/ui";
-import type { RoleLevel } from "@/lib/types/models";
-import { SECTIONS, SECTION_ORDER, canSeeSection, type SectionKey } from "@/lib/test-sections";
+import { SECTIONS, SECTION_ORDER, canSeeSection, type SectionKey, type SectionViewer } from "@/lib/test-sections";
 
 /** Above an app's page in a section: back to the section's list, and the same app in the other sections. */
 export default function SectionAppNav({
   section,
   projectId,
   projectName,
-  level,
+  viewer,
 }: {
   section: SectionKey;
   projectId: string;
   projectName: string;
-  level: RoleLevel;
+  viewer: SectionViewer;
 }) {
   const here = SECTIONS[section];
   return (
@@ -24,7 +23,7 @@ export default function SectionAppNav({
       <span className="text-slate-300">|</span>
       <span className="font-medium text-slate-700">{projectName}</span>
       <span className="flex flex-wrap gap-1">
-        {SECTION_ORDER.filter((k) => canSeeSection(k, level)).map((k) => (
+        {SECTION_ORDER.filter((k) => canSeeSection(k, viewer)).map((k) => (
           <Link
             key={k}
             href={`${SECTIONS[k].path}/${projectId}`}

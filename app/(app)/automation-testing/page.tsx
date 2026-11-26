@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 /** Automation Testing: every app with its automation bugs and the runner's latest run. */
 export default async function AutomationTestingPage() {
   const { level } = await requireProfile();
-  if (!canSeeSection("automation", level)) redirect("/manual-testing");
+  if (!canSeeSection("automation", { level })) redirect("/manual-testing");
   const supabase = await createClient();
   const [projects, { data: counts }, { data: runs }] = await Promise.all([
     getProjects(),
