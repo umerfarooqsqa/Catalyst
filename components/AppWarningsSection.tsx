@@ -57,7 +57,9 @@ const WARNING_SOURCE: Record<string, string> = {
   monitor_play: "Monitor",
   monitor_vitals: "Monitor",
 };
-const sourceLabel = (s: string) => WARNING_SOURCE[s] ?? (s.startsWith("monitor_stale") ? "Checks stopped" : "Monitor");
+const sourceLabel = (s: string) =>
+  WARNING_SOURCE[s] ??
+  (s.startsWith("monitor_stale") ? "Checks stopped" : s.startsWith("network_") ? "Network test" : "Monitor");
 
 const TONE: Record<WarningLevel, { card: string; tab: string; count: string }> = {
   critical: { card: "border-red-300 bg-red-50", tab: "border-red-500 text-red-700", count: "bg-red-600 text-white" },

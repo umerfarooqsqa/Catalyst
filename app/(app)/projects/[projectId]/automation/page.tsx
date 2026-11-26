@@ -1,9 +1,10 @@
 import { notFound, redirect } from "next/navigation";
 import { requireProfile } from "@/lib/auth";
-import { canSeeAutomation } from "@/lib/permissions";
+import { canCreateBugs, canSeeAutomation } from "@/lib/permissions";
 import { createClient } from "@/lib/supabase/server";
 import ProjectAutomation from "@/components/ProjectAutomation";
 import AutotestReportList, { type ReportListRow } from "@/components/AutotestReportList";
+import NetworkRuns, { type NetworkRunRow } from "@/components/NetworkRuns";
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +31,8 @@ export default async function ProjectAutomationPage({
     .maybeSingle();
   if (!project) notFound();
 
-  const [{ data: link }, { data: runners }, { data: jobs }, { data: bugs }, { data: reports }] = await Promise.all([
+  const [{ data: link }, { data: runners }, { data: jobs }, { data: bugs }, { data: reports }, { data: netRuns }, { data: netBugs }] =
+    await Promise.all([
     supabase.from("project_automation").select("*").eq("project_id", projectId).maybeSingle(),
     project.platform
       ? supabase.from("automation_runners").select("*").eq("platform", project.platform).order("name")
@@ -55,7 +57,16 @@ export default async function ProjectAutomationPage({
       .eq("project_id", projectId)
       .order("created_at", { ascending: false })
       .limit(30),
+    // network tests (migration 0080) and the bugs filed from their failed checks
+    supabase
+      .from("network_runs")
+      .select("id, run_id, suite, verdict, version, ran_at, test_result, checks, metrics, hosts, details")
+      .eq("project_id", projectId)
+      .order("ran_at", { ascending: false })
+      .limit(30),
+    supabase.from("bugs").select("id, automation_key").eq("project_id", projectId).like("automation_key", "network:%"),
   ]);
+  const filed = Object.fromEntries((netBugs ?? []).map((b) => [b.automation_key as string, b.id]));
 
   return (
     <div className="space-y-4">
@@ -70,6 +81,14 @@ export default async function ProjectAutomationPage({
       />
       {(project.house_slug || project.house_group) && (
         <AutotestReportList projectId={projectId} reports={(reports ?? []) as unknown as ReportListRow[]} />
+      )}
+      {(project.house_slug || project.house_group) && (
+        <NetworkRuns
+          projectId={projectId}
+          runs={(netRuns ?? []) as unknown as NetworkRunRow[]}
+          filed={filed}
+          canFile={canCreateBugs(level)}
+        />
       )}
     </div>
   );

@@ -422,6 +422,7 @@ already-copied bugs. This applies whether the source entry is a `master_bug` or 
 `client_requirement` row. This was an explicit product decision, not an oversight.
 
 ### Same headings, everywhere
+- `network_runs` — the runner's network-test runs per project (suite, verdict, checks against its limits, scenarios, background data, hosts; migration 0080), written only by `POST /api/automation/network`
 
 `bugs` and `base_page` share the same core columns (title, description,
 steps_to_reproduce, severity, category_id, tags where applicable) by design, so that:
@@ -560,6 +561,7 @@ Android app and a bug tracked for the iOS app are different rows in different pr
 they can legitimately diverge (an iOS-only crash isn't an Android bug). aktrade automation is
 Android-only today, so nothing here changes the automation connection above — it only affects
 how bugs are organized in catalyst.
+- **Network tests (2026-11-25, migration 0080, decided with the user):** the runner sends each network-test run (Market Depth latency, bad-network recovery, background data use) with its verdict against the runner's own limits. A failed limit is an app warning (source `network_<check>`, Not critical, cleared by the next passing run); the project's Automation tab lists the runs (`components/NetworkRuns.tsx`) with "File as bug" per failed check (`app/api/projects/[projectId]/network/[runId]/file-bug`, key `network:<run>:<check>`). Nothing is filed by itself. Details: `app/api/automation/CLAUDE.md`.
 
 - **`projects.platform`** (`'android' | 'ios'`, nullable) and **`projects.house_group`**
   (nullable, non-unique) — migration `0023_android_ios_sub_projects.sql`. `house_group` is the

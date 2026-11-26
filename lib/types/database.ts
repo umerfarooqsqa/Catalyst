@@ -610,6 +610,78 @@ export type Database = {
           },
         ]
       }
+      network_runs: {
+        Row: {
+          id: string
+          project_id: string
+          release_id: string | null
+          version: string | null
+          platform: string | null
+          run_id: string
+          suite: string
+          verdict: string
+          test_result: string | null
+          ran_at: string | null
+          checks: Json
+          metrics: Json
+          hosts: Json
+          details: Json
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          project_id: string
+          release_id?: string | null
+          version?: string | null
+          platform?: string | null
+          run_id: string
+          suite?: string
+          verdict?: string
+          test_result?: string | null
+          ran_at?: string | null
+          checks?: Json
+          metrics?: Json
+          hosts?: Json
+          details?: Json
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          project_id?: string
+          release_id?: string | null
+          version?: string | null
+          platform?: string | null
+          run_id?: string
+          suite?: string
+          verdict?: string
+          test_result?: string | null
+          ran_at?: string | null
+          checks?: Json
+          metrics?: Json
+          hosts?: Json
+          details?: Json
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "network_runs_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "network_runs_release_id_fkey"
+            columns: ["release_id"]
+            isOneToOne: false
+            referencedRelation: "releases"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       notifications: {
         Row: {
           related_warning_id: string | null

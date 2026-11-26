@@ -105,6 +105,16 @@ How bugs are filed under app screens is described in `catalyst/CLAUDE.md` ("Scre
   - a Development Portal bug-log import (`bug_log.as_portal_bug` → `bug_export.export`);
   - a failing `test_auto_<screen>` file, via `dev/deep_screens.json` (`catalyst_client.post_failures`).
 
+### Network tests (2026-11-25, migration 0080, decided with the user; not applied or deployed yet)
+The user chose bad-network testing, pass/fail limits + alerts and background data use, with results in the aktrade Control Center and here. The runner side is in aktrade `network_test/CLAUDE.md` ("Suites, limits and the portal").
+- **`POST network`** `{house, platform, run_id, suite (market_depth|recovery|background), verdict (pass|warn|fail|skipped), version?, run_ts_iso?, test_result?, checks[], metrics{}, hosts{}, latency?, app_domain?, app_bytes?, total_bytes?, test_symbol?, reason?, error?, start_gate_skipped?}`: one row of `network_runs`, upserted on (project, run_id) so the runner's outbox may resend it.
+  - A release is linked only if that version's release already exists; never created.
+  - **Alerts:** every `fail`-level check is synced through `app_warnings_sync` with its **own source** `network_<check id>` (fingerprint `network:<check id>`, kind `network_<check id>`, severity `warning`): failing raises or keeps it; passing clears it and, being amber, closes it by itself (0060). A check not measured in this run (e.g. prices outside market hours) leaves its warning alone. These are Not critical cards in My Queue (App health; label "Network test"): no bell, no email, no bug (0062/0066 rules unchanged). Returns `{id, project_id, release_id, alerts: {raised, cleared, errors}}`.
+- **`GET network?house=&limit=`:** the latest runs (verdict and checks).
+- **UI:** the project's Automation tab, "🌐 Network tests" (`components/NetworkRuns.tsx`, anchor `#network`, which the warning cards link to): the latest verdict per suite, the runs, and per run its checks (measured vs limit), scenarios, background data and flagged hosts. A failed check has **File as bug** (QA/admin, session auth, `app/api/projects/[projectId]/network/[runId]/file-bug`): the bug is inserted under the person's session with `source automation`, key `network:<run_id>:<check id>` (a second click finds the same bug), the run's release, area left for QA.
+- **RLS:** select-only, `not is_contributor() and can_see_project(project_id)` (like `automation_reports`).
+- **Tested:** 0080 on PGlite (`supabase/tests/0080_network_runs.test.mjs`, 11 checks: applies twice, upsert key, suite/verdict checks, QA sees all, platform QA sees its platform, developers see none, no user writes, cascade on project delete); `tsc --noEmit`.
+
 ### Requirements documents sent from catalyst (2026-09-30, not deployed yet)
 
 - **`POST requirements/claim`** `{platform, runner, houses?}`: the oldest `pending` document of a project with an app on that platform (Android `house_slug`, iOS `house_group` + `platform = 'ios'`, as `resolveProject`), limited to `houses`.
