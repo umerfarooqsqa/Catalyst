@@ -81,6 +81,20 @@ Live at `https://catalyst.umerfarooqsqa.workers.dev` (worker `catalyst`). Deploy
   - Deployed 2026-11-19 as `36bd0a73-3557-4667-8c8f-1bd6a70149c4`: the Grok API (`/api/grok/*`, key `GROK_API_KEY` baked from `.env.local`; migration 0072 applied first in the SQL Editor). Live write test passed and its rows were deleted. Rollback: `npx wrangler rollback 9deae33f-1546-4bca-9b58-645816880b5c` (0072 stays; the old build ignores it).
   - **Free plan CPU (10 ms per request):** a plain Next.js route costs ~4–9 ms before doing anything, so keep machine traffic out of the middleware and don't turn prerendered pages dynamic (`/login`, `/download`, `/` are answered from `cdn-cgi/_next_cache` in the assets; `opennextjs-cloudflare deploy` populates it). Signed-in pages still render on the server and can exceed 10 ms; Cloudflare tolerates occasional overruns. Measure with `npx wrangler tail catalyst --format json` (each event has `cpuTime` and `outcome`).
   - Deployed 2026-11-26 as `0a0ac8ec-b6db-4d9f-8a31-ea1f5fc28110`: the **Crashlytics / Automation Testing / Manual Testing** sections (commit 9898924) and the network-test runs from the runner (commit 4a3d250). Migrations 0080 and 0081 were applied first, together in one transaction in the SQL editor through Chrome, after checking that none of their objects existed. Checked after: `bug_section_counts` gives 544 manual and 4 automation bugs of 826. The three front pages and AKD Trade Pro's Crashlytics page load live (11 crash cards, 11 crash bugs). Rates show "—" until each app's next vitals check fills `app_vitals_history`. Rollback: `npx wrangler rollback e5742cc4-5ec1-47b2-aa7c-ffbf101c5f1a` (the migrations stay; that build doesn't read them).
+  - Deployed 2026-12-02 as `5daff6af-2d17-45fa-b9d6-1067a0d259f6`:
+    - **What it ships:**
+      - **Failure points** (commit b399e31): `/failure-points`, `/api/failure-points/file-bug` and `/api/automation/failure-points` (no migration);
+      - the Crashlytics section for App health members (commit 56b6323).
+    - **Migration 0082 first:** applied in the SQL editor through Chrome, after checking the live `app_vitals_history_select` was 0081's (`NOT is_contributor() AND can_see_project`). Read back after: `(NOT is_contributor() OR in_app_health()) AND can_see_project(project_id)`.
+    - **Checked live:**
+      - `/api/health` and `/login` answer 200;
+      - `/failure-points` and the file-bug route redirect signed-out visitors to the login;
+      - the automation route answers 401 without the secret, 200 with it (80 entries, no project yet) and 400 for an unknown ID.
+    - **CPU (`wrangler tail`):**
+      - redirects 2–5 ms;
+      - the automation route 34, 34, then 10 ms. It loads the bundled 100 KB catalog, so it is over the free 10 ms limit on a fresh isolate. The outcome was "ok".
+      - The signed-in page wasn't measured (no login on the build PC).
+    - Rollback: `npx wrangler rollback 0a0ac8ec-b6db-4d9f-8a31-ea1f5fc28110`. 0082 stays.
   - **Build needs `--dangerouslyUseUnsupportedNextVersion` (since 2026-10-22):** OpenNext refuses Next.js 15.5.25 as past its support window, so `npm run cf:deploy` stops. Run `npx opennextjs-cloudflare build --dangerouslyUseUnsupportedNextVersion && npx opennextjs-cloudflare deploy` until Next.js is upgraded.
   - **Email needs `SMTP_PASS`** (a Google app password for umerfarooqsqa@gmail.com). Until it is set, `POST /api/email/dispatch` answers "SMTP_USER / SMTP_PASS not set" and emails wait in `email_outbox`. The SMTP values come from `.env.local`, baked in at build (see the secrets issue below), so set it there and redeploy (a `wrangler secret` may lose to the empty baked value).
 - **Stop `npm run dev` and delete `.next` before building.** A running `next dev --turbopack` leaves Turbopack output in `.next`, and
