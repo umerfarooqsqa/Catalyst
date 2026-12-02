@@ -31,10 +31,10 @@ reach real trading-account actions like withdrawals and password changes).
   `/api/push/dispatch`) so the session-redirect middleware doesn't intercept it before the
   route handler's own secret check runs — **any future `/api/automation/*` route needs the
   same exemption or it will silently 302 to `/login` instead of running.**
-- On the aktrade side: `fetch_bug_context.py` calls this endpoint and writes each bug as a
-  markdown file under `bug_context/<house_slug>/` (title, steps, severity, plus a pointer to
-  which test suite/fixtures it likely belongs in) — that file is what actually gets handed to
-  a human or Claude Code to draft the test.
+- On the aktrade side: `fetch_bug_context.py` and the Control Center page `/bugs-md`
+  (`utils/bug_markdown.py`, 2026-12-02) export bugs as Markdown under `bug_context/`. They read
+  `all-bugs` (filtered by house on the runner) and use this endpoint's `?id=` for a single bug.
+  Bug job files still use `fetch_bug_context._render`.
 - **`projects.current_version` / `projects.release_notes_ref`** (migration
   `0022_project_expected_version.sql`) + **`GET /api/automation/version`**
   (`app/api/automation/version/route.ts`, same shared-secret auth, already in
