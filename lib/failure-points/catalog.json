@@ -1,0 +1,2797 @@
+{
+ "schema": 1,
+ "asOf": "2026-12-02",
+ "versions": {
+  "mainserver": "kinetic-mainserver origin/master 9f09edc (2026-11-28, PRs #1-#4 merged), MainServer 8.2.4.2",
+  "deployScript": "ops/Deploy-MainServer.ps1 v2 (unchanged by the 2026-11-28 merges to master)",
+  "qaConsole": "qa-console as built 2026-11-27"
+ },
+ "severities": {
+  "S1": "Trading stops, or orders are lost or unrecorded without anyone seeing it",
+  "S2": "Trading degraded, a safety gate can be bypassed, or a deploy can be left half done",
+  "S3": "Tooling, visibility or process gap - nothing breaks on its own, but a failure is hidden or harder to recover",
+  "S4": "Minor, or already handled safely with a clear message"
+ },
+ "categories": {
+  "network-firewall": "A port, host or route is blocked or drops",
+  "fix-session": "The FIX session to PSX",
+  "database": "SQL Server CATS(Main) and the DB service (OrderLogger)",
+  "msmq": "MSMQ queues between MainServer, branches and the DB box",
+  "windows-host": "Windows session, user, registry, disk, clock, antivirus",
+  "deploy": "Deploy-MainServer.ps1 on a house server",
+  "ci-release": "Tagging, the GitHub Actions build and the Release",
+  "qa-gate": "The QA pass/fail gate and QA automation",
+  "tooling": "The QA Console itself",
+  "security": "Secrets and access"
+ },
+ "entries": [
+  {
+   "id": "FP-MS-01",
+   "area": "mainserver",
+   "severity": "S1",
+   "category": "fix-session",
+   "title": "FIX link to PSX blocked or down",
+   "trigger": "Firewall blocks the FIX host/port, VPN or leased line down, PSX gateway down.",
+   "behaviour": "QuickFix reconnects every ReconnectInterval (registry, default 30 s). Orders are rejected while FIX is down (fails closed). Every branch gets SUS on disconnect. There is no backup FIX host.",
+   "detection": "/api/metrics fix.connected=false; /healthz; console 'Session DisConnected'; Monitor_FIXStatus.status; LoginConsole popup and beeps.",
+   "impact": "No trading until the link is back.",
+   "recovery": "Automatic once the link returns: RES goes to branches 3 s after the U104 or the first execution report. Check the firewall rule and VPN/line for the FIX host and port.",
+   "fix": "Alert when fix.connected stays false for more than 60 s during market hours.",
+   "verified": "VERIFIED in source. NOT VERIFIED: that a failed TCP connect does not count as a logout in the shipped QuickFix.dll.",
+   "symptoms": [
+    "Session DisConnected",
+    "FIX is NOT connected",
+    "\"connected\"\\s*:\\s*false"
+   ],
+   "attach": [
+    "/api/metrics JSON",
+    "ErrorLogs lines around the disconnect",
+    "store/*.event.current.log lines (FIX logon lines removed)",
+    "which firewall/VPN change happened, if any"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/QuikFixGatewayConnect.cs",
+     "line": 415,
+     "contains": "SocketConnectHost"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/QuikFixGatewayConnect.cs",
+     "line": 439,
+     "contains": "ReconnectInterval"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/PlacementServer.cs",
+     "line": 442,
+     "contains": "FIXConnected"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/QuikFixGatewayConnect.cs",
+     "line": 1088,
+     "contains": "SUSBranchServerMsg"
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-02",
+   "area": "mainserver",
+   "severity": "S1",
+   "category": "fix-session",
+   "title": "A flapping link stops FIX for good after 25 logouts",
+   "trigger": "25 logouts over the whole life of the process: a flapping VPN or firewall, logon timeouts, repeated exchange restarts.",
+   "behaviour": "Every logout increments attemptCounter. At 25 it calls StopSession(). The counter is never reset on a successful logon, so 25 short drops spread over days count the same as 25 in a row.",
+   "detection": "Modal 'FIX session terminated abnormally, please restart MainServer application' when Connect is pressed; fix.connected=false that never recovers by itself.",
+   "impact": "No trading until someone restarts MainServer.",
+   "recovery": "Restart MainServer (after market close if possible; during market, call Muhib).",
+   "fix": "Reset attemptCounter in the SessionConnected handler, so only consecutive failures count.",
+   "verified": "VERIFIED in source (re-read 2026-12-02).",
+   "symptoms": [
+    "terminated abnormally"
+   ],
+   "attach": [
+    "/api/metrics JSON",
+    "count of 'Session DisConnected' lines in the day's log",
+    "process start time"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/QuikFixGatewayConnect.cs",
+     "line": 1099,
+     "contains": "attemptCounter >= 25"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/QuikFixGatewayConnect.cs",
+     "line": 1102,
+     "contains": "StopSession"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/QuikFixGatewayConnect.cs",
+     "line": 1107,
+     "contains": "attemptCounter++"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 3204,
+     "contains": "terminated abnormally"
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-03",
+   "area": "mainserver",
+   "severity": "S1",
+   "category": "windows-host",
+   "title": "Config save failure on disconnect skips SUS to branches",
+   "trigger": "FIX drops while the .exe.config cannot be written: read-only folder, antivirus lock, disk full.",
+   "behaviour": "configuration.Save() runs before the SUS broadcast in the same try. If it throws, the catch skips SUS, the logout counter and the disconnect event. FIXConnected stays true, so metrics still show connected and branches stay live; sends fail inside FixInitiator and are written only to Console.",
+   "detection": "Log line 'Exception here:::::' with a ConfigurationErrorsException or IOException; nothing in /api/metrics.",
+   "impact": "Branches keep sending orders that silently go nowhere.",
+   "recovery": "Fix the file permission / disk, restart MainServer after close.",
+   "fix": "Move the SUS broadcast and the disconnect event before the config save, and give the save its own try.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "Exception here:::::"
+   ],
+   "attach": [
+    "ErrorLogs lines with the exception",
+    "free disk space",
+    "antivirus events for the MainServer folder"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/QuikFixGatewayConnect.cs",
+     "line": 1083,
+     "contains": "configuration.Save()"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/QuikFixGatewayConnect.cs",
+     "line": 1088,
+     "contains": "SUSBranchServerMsg"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/QuikFixGatewayConnect.cs",
+     "line": 1113,
+     "contains": "catch (Exception ex)"
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-04",
+   "area": "mainserver",
+   "severity": "S2",
+   "category": "fix-session",
+   "title": "FIX sender sequence jumps on reconnect",
+   "trigger": "Reconnect or restart after the exchange reset its numbering.",
+   "behaviour": "AdjustSequenceNo also parses our own outgoing Logout text, so the sender sequence can jump by thousands. Measured on a house 2026-11-26 (components/mainserver.md).",
+   "detection": "Deploy Check: 'Sender seq JUMPED' / 'Target seq went DOWN'; 'MsgSeqNum too low' in the FIX event log.",
+   "impact": "PSX accepted it on 2026-11-26. If PSX ever refuses, FIX will not log on.",
+   "recovery": "Not a rollback. Send the output to Muhib before the next open (handover 6d).",
+   "fix": "Developer: only adjust from inbound messages.",
+   "verified": "VERIFIED in source. NOT VERIFIED: that PSX always accepts the jump.",
+   "symptoms": [
+    "Sender seq JUMPED",
+    "Target seq went DOWN",
+    "MsgSeqNum too low"
+   ],
+   "attach": [
+    "full Check output",
+    "FIX event-log lines (logon lines removed)"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/FixInitiator.cs",
+     "line": 177,
+     "contains": "AdjustSequenceNo"
+    },
+    {
+     "repo": "catsinfra",
+     "file": "components/mainserver.md",
+     "line": 151,
+     "contains": "sequence jump"
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-05",
+   "area": "mainserver",
+   "severity": "S2",
+   "category": "windows-host",
+   "title": "Relative paths depend on the working folder",
+   "trigger": "MainServer started from a shortcut or scheduled task whose 'Start in' is not the exe folder.",
+   "behaviour": "FileStorePath, FileLogPath, MorningGlory.cats and ReportIndex.fgw are relative to the working folder. The daily store move uses the exe folder and returns silently when store is not there.",
+   "detection": "A second store/ or MorningGlory.cats appearing in another folder; a FIX logon with unexpected sequence numbers.",
+   "impact": "Daily store reset/archive skipped; FIX can log on with the wrong sequence numbers.",
+   "recovery": "Start MainServer from its usual shortcut. Compare the shortcut's 'Start in' with ExecutablePath.",
+   "fix": "Set the working folder to the exe folder at startup (Environment.CurrentDirectory).",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [
+    "shortcut properties (Target, Start in)",
+    "ExecutablePath from Get-CimInstance Win32_Process"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/QuikFixGatewayConnect.cs",
+     "line": 244,
+     "contains": "FileStorePath"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/QuikFixGatewayConnect.cs",
+     "line": 379,
+     "contains": "FileLogPath"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 1926,
+     "contains": "MorningGlory.cats"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 278,
+     "contains": "ReportIndex.fgw"
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-06",
+   "area": "mainserver",
+   "severity": "S1",
+   "category": "database",
+   "title": "DB-service (OrderLogger) ack link on TCP 4072 blocked or down",
+   "trigger": "Firewall blocks TCP 4072 to the DB machine, OrderLogger stopped, LAN drop.",
+   "behaviour": "Port 4072 is hardcoded; the registry DBServicePort (default 4052) is ignored. On failure: SUS to every branch, Monitor_FixStatus.DBSERVICE='Disconnected', retry every 3 s. Connect() retries by calling itself inside its catch, so the stack grows for the whole outage. RES goes out on reconnect even if FIX is down. isDBConnected is only ever set true, so the branch gate works only before the first connect: blocked at startup means 'Not accepting Branch Connections' forever.",
+   "detection": "Console 'Disconnected with DB server' / 'Waiting for DBService to Connect'; Monitor_FixStatus.DBSERVICE; Check 'No branches connected'. /api/metrics has NO DB-service field.",
+   "impact": "Trading stops (SUS). A long outage could end in a StackOverflow that kills the process.",
+   "recovery": "Check OrderLogger is running on the DB machine and 4072 is open from the MainServer box (Test-NetConnection <db> -Port 4072).",
+   "fix": "Replace the recursive retry with a loop; add a dbService field to /api/metrics; correct INFRASTRUCTURE.md (done 2026-12-02).",
+   "verified": "VERIFIED in source. NOT VERIFIED: StackOverflow after a long outage (not measured).",
+   "symptoms": [
+    "Disconnected with DB server",
+    "Waiting for DBService to Connect",
+    "No branches connected"
+   ],
+   "attach": [
+    "Check output",
+    "Monitor_FixStatus row",
+    "Test-NetConnection result to the DB machine on 4072",
+    "OrderLogger status"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 1663,
+     "contains": "4072"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/ServiceConfig.cs",
+     "line": 22,
+     "contains": "databaseServicePort = 4052"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/MyTCPAckClient.cs",
+     "line": 94,
+     "contains": "return this.Connect()"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/MyTCPAckClient.cs",
+     "line": 48,
+     "contains": "DBSERVICE='Disconnected'"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/MyTCPAckClient.cs",
+     "line": 162,
+     "contains": "isDBConnected = true"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/PlacementServer.cs",
+     "line": 1191,
+     "contains": "Waiting for DBService to Connect"
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-07",
+   "area": "mainserver",
+   "severity": "S1",
+   "category": "msmq",
+   "title": "MSMQ to the DB box blocked while 4072 stays open: orders not recorded, silently",
+   "trigger": "Firewall allows TCP 4072 but blocks MSMQ (TCP 1801, assumed) to the DB machine.",
+   "behaviour": "After the first ack, DatabaseServerQueue is switched to DIRECT=TCP on the DB machine. Send() still succeeds into the local outgoing queue: no SUS, no DB rows. No TimeToReachQueue is set, so messages wait indefinitely. With ExpressDatabaseSends=true they are held in RAM and lost on an MSMQ restart or reboot.",
+   "detection": "/api/metrics msmqQueues: an entry of kind 'outgoing' whose depth keeps growing. Nothing else.",
+   "impact": "Orders trade but the database, exposure and branches fall behind; reboot loses the backlog.",
+   "recovery": "Open MSMQ to the DB machine; do NOT reboot or restart MSMQ while the outgoing queue holds messages (handover section 7).",
+   "fix": "Alert on outgoing queue depth > 0 for more than 30 s; add MSMQ port to the firewall checklist.",
+   "verified": "VERIFIED in source. NOT VERIFIED: the MSMQ port (1801 is the Windows default).",
+   "symptoms": [
+    "\"kind\"\\s*:\\s*\"outgoing\""
+   ],
+   "attach": [
+    "/api/metrics msmqQueues section",
+    "Test-NetConnection <db> -Port 1801"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/MyTCPAckClient.cs",
+     "line": 250,
+     "contains": "DIRECT=TCP"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/ClientMsgSender.cs",
+     "line": 32,
+     "contains": "ExpressDatabaseSends"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/Rearchitecture/MsmqQueueMonitor.cs",
+     "line": 70,
+     "contains": "outgoing"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 261,
+     "contains": "HEARTBEAT"
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-08",
+   "area": "mainserver",
+   "severity": "S2",
+   "category": "msmq",
+   "title": "First start of the day deletes queues",
+   "trigger": "Overnight reboot or Windows Update restart with messages still queued, or a wrong clock date on start.",
+   "behaviour": "IsItMorning() runs CreateQueues, which always deletes MSQMainInputChannelA and, with IsQueueDelete=True (the default), DatabaseServerQueue and BranchServer<n>. It also resets the report index to 1 and moves store/.",
+   "detection": "Morning-glory log lines; queues empty after start.",
+   "impact": "Messages still waiting from the previous day are deleted.",
+   "recovery": "None after the fact. Before an overnight restart, confirm queues are empty.",
+   "fix": "Refuse to delete a non-empty queue; log its depth first.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [
+    "queue depths before the restart, if known",
+    "system clock and last boot time"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 1538,
+     "contains": "IsItMorning"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 1544,
+     "contains": "CreateQueues"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/ServerApplication.cs",
+     "line": 146,
+     "contains": "MessageQueue.Delete(QPInputChannel)"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/ServerApplication.cs",
+     "line": 124,
+     "contains": "DatabaseServerQueue"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/ServiceConfig.cs",
+     "line": 61,
+     "contains": "\"IsQueueDelete\", \"True\""
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-09",
+   "area": "mainserver",
+   "severity": "S1",
+   "category": "database",
+   "title": "SQL Server unreachable from MainServer: fails open",
+   "trigger": "Firewall blocks SQL from the MainServer box, SQL Server down, DBDX key unlock fails.",
+   "behaviour": "BeforeSend/AfterReceived catch every error and return the raw packet, so orders still go to PSX and responses still fan out, but SendToMain/ReceiveFromMain rows are not written. CommandTimeout is 10000 s on the order path. Remoting methods return an empty DataTable on error.",
+   "detection": "Log 'exception Occured in beforeSendToMain same packet return'; /api/metrics stages.sqlMaxMicros. There is no SQL-health field.",
+   "impact": "Trades with no database record; a slow SQL can stall the order path for minutes.",
+   "recovery": "Restore SQL connectivity; reconcile the day's orders against PSX.",
+   "fix": "Add an SQL-health field to /api/metrics; lower the order-path timeout.",
+   "verified": "VERIFIED in source. NOT VERIFIED: the connect timeout in the registry connection string. If SQL is fully down, branches reject first (they validate in SQL).",
+   "symptoms": [
+    "exception Occured in beforeSendToMain",
+    "exception Occured in CheckParentSubAccount"
+   ],
+   "attach": [
+    "ErrorLogs lines",
+    "/api/metrics stages section",
+    "Test-NetConnection to the SQL server"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/DatabaseRelated/UINProcess.cs",
+     "line": 210,
+     "contains": "same packet return"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/DatabaseRelated/UINProcess.cs",
+     "line": 219,
+     "contains": "return msg"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/DatabaseRelated/UINProcess.cs",
+     "line": 38,
+     "contains": "CommandTimeout = 10000"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/MainServerImpl.cs",
+     "line": 119,
+     "contains": "new DataTable()"
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-10",
+   "area": "mainserver",
+   "severity": "S1",
+   "category": "network-firewall",
+   "title": "Branch ports 4071 / 4080 / 4081 blocked or already in use",
+   "trigger": "Firewall blocks 4071 or remoting 4080/4081 from the branch servers; a zombie MainServer or another app holds 4080/4081.",
+   "behaviour": "Branches keep-alive on 4071 (PING/HELLO). If 4080 or 4081 is in use at start, the catch skips everything after it in the same block: queue setup, FIX Start(), the DB ack client and Xscalar. The process stays up with one red console line. GatewayService.Connect retries by calling itself, like FP-MS-06.",
+   "detection": "One red console line at startup; branches.connectedCount=0; fix.connected=false.",
+   "impact": "Half-started MainServer that looks up but trades nothing.",
+   "recovery": "netstat -ano | findstr :4080 / :4081; close the zombie; restart MainServer. Open 4071/4080/4081 from branch servers.",
+   "fix": "Fail loudly (modal or exit) when a remoting channel cannot bind.",
+   "verified": "VERIFIED in source. NOT VERIFIED: the branches' MSMQ read ports.",
+   "symptoms": [
+    "Only one usage of each socket address",
+    "address already in use"
+   ],
+   "attach": [
+    "startup console lines",
+    "netstat -ano output for 4071/4080/4081"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/PlacementServer.cs",
+     "line": 112,
+     "contains": "4071"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 1530,
+     "contains": "4080"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 1534,
+     "contains": "4081"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 1669,
+     "contains": "catch (Exception ee)"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/GatewayService.cs",
+     "line": 86,
+     "contains": "return this.Connect()"
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-11",
+   "area": "mainserver",
+   "severity": "S2",
+   "category": "msmq",
+   "title": "MSMQ service restarted while MainServer runs",
+   "trigger": "MSMQ restarted by hand, by an update, or by a crash.",
+   "behaviour": "The inbound receive loop has no sleep in its catch, so it can spin and flood the log.",
+   "detection": "Log grows very fast with the same exception; high CPU.",
+   "impact": "Inbound orders stop; CPU and disk load.",
+   "recovery": "Restart MainServer after checking queues (FP-MS-07, FP-MS-08).",
+   "fix": "Back off in the catch; re-open the queue.",
+   "verified": "VERIFIED in source. NOT VERIFIED: whether System.Messaging re-binds by itself.",
+   "symptoms": [],
+   "attach": [
+    "a sample of the repeated log lines",
+    "MSMQ service event log"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 1746,
+     "contains": "while (true)"
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-12",
+   "area": "mainserver",
+   "severity": "S3",
+   "category": "network-firewall",
+   "title": "/api/metrics on 8090 not reachable",
+   "trigger": "MetricsHttpEnabled not true, no URL ACL, port in use, or (with BindAll=true) the Windows firewall blocks 8090 from the collector.",
+   "behaviour": "Off by default. A bind failure logs one line with the netsh fix; trading is unaffected. Localhost-only by default, which Windows Firewall does not filter.",
+   "detection": "Check 'did not answer'; log line containing 'netsh http add urlacl'.",
+   "impact": "Check and monitoring are blind; looks the same as 'MainServer down'.",
+   "recovery": "Set MetricsHttpEnabled=true in PipelineConfig.txt; for remote scraping, add the URL ACL and a firewall rule (INFRASTRUCTURE.md 2.4).",
+   "fix": "Remote collectors should report a blocked port as UNKNOWN, not DOWN.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "netsh http add urlacl",
+    "MetricsHttpServer: disabled"
+   ],
+   "attach": [
+    "PipelineConfig.txt metrics lines",
+    "the MetricsHttpServer log line"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/Rearchitecture/MetricsHttpServer.cs",
+     "line": 54,
+     "contains": "MetricsHttpEnabled"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/Rearchitecture/MetricsHttpServer.cs",
+     "line": 61,
+     "contains": "localhost"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/Rearchitecture/MetricsHttpServer.cs",
+     "line": 81,
+     "contains": "netsh http add urlacl"
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-13",
+   "area": "mainserver",
+   "severity": "S1",
+   "category": "windows-host",
+   "title": "Started as the wrong Windows user (HKCU settings)",
+   "trigger": "MainServer started by another user, 'Run as administrator' from another account, or after a profile reset.",
+   "behaviour": "Settings live under HKCU\\Software\\CATS\\MainServer. Missing FIX values are filled with defaults: SocketConnectHost=localhost, port 65005. ServiceConfig opens the key with OpenSubKey, which returns null if it is missing: 'Error in Service Config' modal, then every later ServiceConfig access throws. The DBDX key is derived from the per-user member/exchange codes.",
+   "detection": "'Error in Service Config' modal; FIX trying localhost:65005; DB errors.",
+   "impact": "No FIX, no DB: no trading.",
+   "recovery": "Close it; start as the house's usual Windows user (handover 4c step 4). Remove any default values it wrote to the wrong user's registry.",
+   "fix": "Refuse to start when the registry key is missing, naming the expected user.",
+   "verified": "VERIFIED in source. NOT VERIFIED: whether the Config DLL creates the key first.",
+   "symptoms": [
+    "Error in Service Config",
+    "localhost:65005"
+   ],
+   "attach": [
+    "whoami output",
+    "the user MainServer usually runs as"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/QuikFixGatewayConnect.cs",
+     "line": 418,
+     "contains": "\"localhost\""
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/QuikFixGatewayConnect.cs",
+     "line": 430,
+     "contains": "65005"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/ServiceConfig.cs",
+     "line": 50,
+     "contains": "OpenSubKey"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 446,
+     "contains": "Error in Service Config"
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-14",
+   "area": "mainserver",
+   "severity": "S1",
+   "category": "windows-host",
+   "title": "Reboot, RDP logoff or Windows Update takes MainServer down",
+   "trigger": "Server reboot (Windows Update, power, someone), RDP session logged off instead of disconnected, an unhandled exception.",
+   "behaviour": "MainServer is a WinForms app in a logged-on session, not a service: no auto-restart. Startup shows modals that block an unattended start (password prompt by default, 'Another instance…' defaulting to No, 'Error in Service Config'). FormClosing ignores the close reason, so an OS restart kills it without saving OrderNo. Unhandled exceptions are logged, then the process dies.",
+   "detection": "MainServer process gone; branches disconnected; System event log 1074/6008.",
+   "impact": "No trading until someone logs on and starts it by hand.",
+   "recovery": "Log on as the usual user, start MainServer, answer the prompts, run Check. Pause Windows Update restarts during market days.",
+   "fix": "Active hours / maintenance window for Windows Update on house servers; a watchdog that alerts when the process is gone.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "Another instance is already running",
+    "UnhandledException"
+   ],
+   "attach": [
+    "System event log entries 1074 / 6008 / 41 around the time",
+    "last ErrorLogs lines before it stopped"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/Program.cs",
+     "line": 84,
+     "contains": "Another instance is already running"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 406,
+     "contains": "IsPasswordPrompt"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 340,
+     "contains": "MODAL DIALOG"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/Program.cs",
+     "line": 56,
+     "contains": "CurrentDomain_UnhandledException"
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-15",
+   "area": "mainserver",
+   "severity": "S2",
+   "category": "windows-host",
+   "title": "Disk full or antivirus lock",
+   "trigger": "Log or data drive full; antivirus scanning or quarantining files in the MainServer folder.",
+   "behaviour": "Audit-log batch write failures are swallowed and not counted in logDropped (which only counts queue overflow). The log roller swallows its own errors. ReportIndex.fgw is rewritten every 5 s; on restart a bad file gives 'Unable To Load Report Index', and an index of 0 makes Report Sync replay the whole day (MAINSERVER-LESSONS 3.2).",
+   "detection": "'!!!Unable To Load Report Index' on start; free space; antivirus logs. Nothing in /api/metrics.",
+   "impact": "Lost audit trail; a full-day replay after restart.",
+   "recovery": "Free space; exclude the MainServer folder from on-access scanning (agree with the house IT).",
+   "fix": "Count audit write failures in /api/metrics; alert on free space.",
+   "verified": "VERIFIED in source. NOT VERIFIED: QuickFix FileStore behaviour on a full disk.",
+   "symptoms": [
+    "Unable To Load Report Index",
+    "There is not enough space on the disk"
+   ],
+   "attach": [
+    "free space per drive",
+    "antivirus detections for the folder",
+    "ErrorLogs lines"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 1587,
+     "contains": "Unable To Load Report Index"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/Rearchitecture/LogFileRoller.cs",
+     "line": 169,
+     "contains": "catch (Exception)"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/ServerApplication.cs",
+     "line": 737,
+     "contains": "LogDropped"
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-16",
+   "area": "mainserver",
+   "severity": "S2",
+   "category": "windows-host",
+   "title": "Clock drift",
+   "trigger": "W32Time not running or not reaching a time source (blocked UDP 123); measured +19 s on AHL and -108 s on OMS2 (2026-09-29).",
+   "behaviour": "MainServer also sets the system clock from unauthenticated UDP packets; return values are ignored, so without the privilege it silently does nothing. Skew affects FIX SendingTime (UseLocalTime=Y) and the date-based morning routine (FP-MS-08).",
+   "detection": "w32tm /query /status; HOP-CHEATSHEET measured offsets.",
+   "impact": "Possible FIX rejects for SendingTime; wrong-day morning routine.",
+   "recovery": "Start W32Time and point it at a reachable source.",
+   "fix": "Monitor offset; do not set the clock from unauthenticated packets.",
+   "verified": "VERIFIED in source. NOT VERIFIED: PSX's SendingTime tolerance; the UDP port.",
+   "symptoms": [
+    "SendingTime accuracy problem"
+   ],
+   "attach": [
+    "w32tm /query /status",
+    "w32tm /stripchart against a known source"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 2313,
+     "contains": "SetSystemTime"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/QuikFixGatewayConnect.cs",
+     "line": 597,
+     "contains": "UseLocalTime"
+    },
+    {
+     "repo": "catsinfra",
+     "file": "reference/HOP-CHEATSHEET.md",
+     "line": 95,
+     "contains": "W32Time service not running"
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-17",
+   "area": "mainserver",
+   "severity": "S4",
+   "category": "network-firewall",
+   "title": "iNet ping icon stays red after one error",
+   "trigger": "ICMP blocked by a firewall, or the INetAddress host is down.",
+   "behaviour": "Display only: pings INetAddress every 5 s; on its first exception the thread stops for good and the icon stays red.",
+   "detection": "Red iNet icon in the MainServer window.",
+   "impact": "None on trading; a misleading 'internet down' signal for operators.",
+   "recovery": "Ignore for trading decisions; use fix.connected.",
+   "fix": "Keep the ping thread alive across exceptions.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [
+    "screenshot of the status icons"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/ifaces/IServices.cs",
+     "line": 164,
+     "contains": "Ping"
+    }
+   ]
+  },
+  {
+   "id": "FP-MS-18",
+   "area": "mainserver",
+   "severity": "S2",
+   "category": "network-firewall",
+   "title": "VPN auto-redial is dead where vpnclient.exe is missing",
+   "trigger": "PSX reached over the Cisco VPN client and the VPN drops.",
+   "behaviour": "MainServer enables KSEVpn auto-dial, which runs the Cisco vpnclient.exe. On AHL the binary is missing and a Win32Exception is logged at startup, so MainServer never redials.",
+   "detection": "Win32Exception from AbstractVPNCLient.KSEVpn at startup.",
+   "impact": "A VPN drop stays down until someone reconnects it (then FP-MS-01 / FP-MS-02).",
+   "recovery": "Reconnect the VPN by hand; establish per house whether PSX is reached by VPN or leased line.",
+   "fix": "Record per house how PSX is reached; remove or fix the auto-dial.",
+   "verified": "VERIFIED in source and on AHL (decision 2026-09-24). NOT VERIFIED on other houses; psx-gateways.md marks VPN vs leased line as not established.",
+   "symptoms": [
+    "KSEVpn",
+    "vpnclient"
+   ],
+   "attach": [
+    "startup log lines",
+    "how this house reaches PSX"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 467,
+     "contains": "EnableAutoDial = true"
+    },
+    {
+     "repo": "catsinfra",
+     "file": "decisions/2026-09-24-mainserver-6004-loses-orders-silently.md",
+     "line": 65,
+     "contains": "KSEVpn"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-D1",
+   "area": "deploy",
+   "severity": "S3",
+   "category": "security",
+   "title": "Secret check before commit fails open",
+   "trigger": "gitleaks not installed, hooks never enabled in that clone, or git commit --no-verify.",
+   "behaviour": "The pre-commit hook prints a warning and exits 0 when gitleaks is missing, and only runs in clones where Install-GitHooks.ps1 was run. Since 2026-11-28 the CI code-checks workflow on master does run gitleaks on every push and pull request, but it is REPORT ONLY (continue-on-error: true), so a secret is reported after it is already pushed, and nothing blocks the merge.",
+   "detection": "'gitleaks is not installed, so this commit was NOT checked' on commit.",
+   "impact": "A secret can reach GitHub; CI reports it afterwards.",
+   "recovery": "Install gitleaks; run ops/security/Install-GitHooks.ps1 in each clone.",
+   "fix": "Install gitleaks on every dev PC; make the CI gitleaks job a gate once existing findings are triaged (the workflow says so itself).",
+   "verified": "VERIFIED in source on origin/master 9f09edc.",
+   "symptoms": [
+    "gitleaks is not installed"
+   ],
+   "attach": [
+    "git config core.hooksPath output"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": ".githooks/pre-commit",
+     "line": 12,
+     "contains": "gitleaks is not installed"
+    },
+    {
+     "repo": "mainserver",
+     "file": ".githooks/pre-commit",
+     "line": 14,
+     "contains": "exit 0"
+    },
+    {
+     "repo": "mainserver",
+     "ref": "origin/master",
+     "file": ".github/workflows/code-checks.yml",
+     "line": 107,
+     "contains": "gitleaks"
+    },
+    {
+     "repo": "mainserver",
+     "ref": "origin/master",
+     "file": ".github/workflows/code-checks.yml",
+     "line": 110,
+     "contains": "continue-on-error: true"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-D2",
+   "area": "deploy",
+   "severity": "S4",
+   "category": "ci-release",
+   "title": "Review guards were not on master (resolved 2026-11-28)",
+   "trigger": "Until PR #4 was merged on 2026-11-28.",
+   "behaviour": "master-guard.yml and release-review-check.yml lived only on devsecops/free-guards, and GitHub starts push-to-master and workflow_run workflows only from the default branch. Both are on master since 2026-11-28. They report; they do not block (GitHub Free).",
+   "detection": "No such checks on any master push or release.",
+   "impact": "None now. Before 2026-11-28, unreviewed changes could reach a Release unseen.",
+   "recovery": "-",
+   "fix": "Done (PR #4).",
+   "verified": "RESOLVED: present on origin/master 9f09edc (git, 2026-12-02).",
+   "symptoms": [],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "ref": "origin/master",
+     "file": ".github/workflows/master-guard.yml",
+     "line": 1,
+     "contains": "master-guard"
+    },
+    {
+     "repo": "mainserver",
+     "ref": "origin/master",
+     "file": ".github/workflows/release-review-check.yml",
+     "line": 1,
+     "contains": "#"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-D3",
+   "area": "deploy",
+   "severity": "S3",
+   "category": "ci-release",
+   "title": "A tag on an older commit builds nothing, or builds the old way",
+   "trigger": "Re-pushing or creating a tag on a commit from before CI existed or before a CI fix.",
+   "behaviour": "A pushed tag runs the release.yml of the tagged commit. v8.2.4.2 and v8.2.3.0 have no release.yml at all, so nothing builds, silently.",
+   "detection": "No workflow run appears for the tag.",
+   "impact": "No Release; or a Release built with old CI steps (e.g. without the core.autocrlf fix).",
+   "recovery": "Run the workflow by hand from master (workflow_dispatch).",
+   "fix": "Document in the release runbook: always build from master's workflow.",
+   "verified": "VERIFIED: release.yml absent at v8.2.4.2 (git, 2026-12-02).",
+   "symptoms": [],
+   "attach": [
+    "tag name and commit"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "ref": "v8.2.4.2",
+     "file": ".github/workflows/release.yml",
+     "absent": true
+    },
+    {
+     "repo": "mainserver",
+     "file": ".github/workflows/release.yml",
+     "line": 16,
+     "contains": "workflow_dispatch"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-D4",
+   "area": "deploy",
+   "severity": "S4",
+   "category": "ci-release",
+   "title": "Bad tag or version mismatch stops the build",
+   "trigger": "Tag not like v1.2.3.4, or the tag does not match AssemblyFileVersion.",
+   "behaviour": "The build stops before any Release is made. Safe.",
+   "detection": "Workflow log: 'is not of the form v1.2.3.4' or 'Tag says X but … says Y'.",
+   "impact": "None beyond delay.",
+   "recovery": "Developer tags a new version (handover 5e).",
+   "fix": "-",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "is not of the form v1\\.2\\.3\\.4",
+    "Tag says .* but .* says"
+   ],
+   "attach": [
+    "workflow run link"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": ".github/workflows/release.yml",
+     "line": 47,
+     "contains": "is not of the form v1.2.3.4"
+    },
+    {
+     "repo": "mainserver",
+     "file": ".github/workflows/release.yml",
+     "line": 67,
+     "contains": "Tag says"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-D5",
+   "area": "deploy",
+   "severity": "S3",
+   "category": "ci-release",
+   "title": "The review check reports wrongly in some cases",
+   "trigger": "Hotfix tag from a release/* branch; GitHub API error; manual release run.",
+   "behaviour": "Hotfix tags always show 'Tagged commit on master: NO'; API errors show as 'NO PULL REQUEST'; manual runs fall back to the newest Release. It only reports and always exits 0, so QA can pass before it posts.",
+   "detection": "Check output on the Release.",
+   "impact": "False alarms train people to ignore it; real misses look the same.",
+   "recovery": "-",
+   "fix": "Distinguish API errors; handle release/* branches.",
+   "verified": "VERIFIED in source on origin/master 9f09edc.",
+   "symptoms": [
+    "NO PULL REQUEST"
+   ],
+   "attach": [
+    "the check's output"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "ref": "origin/master",
+     "file": "ops/security/check-reviewed.sh",
+     "line": 28,
+     "contains": "NO PULL REQUEST"
+    },
+    {
+     "repo": "mainserver",
+     "ref": "origin/master",
+     "file": "ops/security/check-reviewed.sh",
+     "line": 10,
+     "contains": "Always exits 0"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-C1",
+   "area": "deploy",
+   "severity": "S3",
+   "category": "ci-release",
+   "title": "CI runner image or action changes under us",
+   "trigger": "windows-2022 image retired or its toolchain updated; setup-msbuild@v2 moves.",
+   "behaviour": "The build fails (safe), or produces different output without warning. The build is not byte-reproducible.",
+   "detection": "Build failure, or a changed binary for unchanged source.",
+   "impact": "Release blocked, or an untested toolchain difference ships.",
+   "recovery": "Pin to a supported image; rebuild and re-test.",
+   "fix": "Pin the action to a commit SHA; record the image version in BUILD-INFO.txt.",
+   "verified": "VERIFIED in source. NOT VERIFIED: windows-2022 retirement date.",
+   "symptoms": [],
+   "attach": [
+    "workflow run link",
+    "runner image version from the log"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": ".github/workflows/release.yml",
+     "line": 35,
+     "contains": "windows-2022"
+    },
+    {
+     "repo": "mainserver",
+     "file": ".github/workflows/release.yml",
+     "line": 70,
+     "contains": "setup-msbuild@v2"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-C2",
+   "area": "deploy",
+   "severity": "S2",
+   "category": "ci-release",
+   "title": "A CI re-run replaces the files of an already-passed Release",
+   "trigger": "Re-running the release workflow for a tag that already has a Release, or a force-moved tag.",
+   "behaviour": "gh release upload --clobber replaces the zip and .sha256. Pre-release is not reset and the notes keep the old SHA/commit. The deploy script checks against the new .sha256, so it accepts the new zip.",
+   "detection": "Release asset 'updated' time later than the pass date.",
+   "impact": "Houses get a binary QA never tested; breaks 'build once, install the same file'.",
+   "recovery": "Re-mark as pre-release and re-test; compare SHA with the QA record.",
+   "fix": "Refuse to upload when the Release exists and is not a pre-release; record the passed SHA in the sign-off line.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [
+    "Release asset list with updated times",
+    "QA sign-off line"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": ".github/workflows/release.yml",
+     "line": 146,
+     "contains": "--clobber"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-C3",
+   "area": "deploy",
+   "severity": "S2",
+   "category": "ci-release",
+   "title": "The attached deploy script comes from master, unchecked",
+   "trigger": "Any change on master between tag and publish.",
+   "behaviour": "The Release carries master's Deploy-MainServer.ps1, not the tagged one, and the .sha256 covers only the zip. Install replaces the local script whenever the Release copy has a higher version number.",
+   "detection": "'Updated this deploy script (N -> M) from the Release'.",
+   "impact": "An unreviewed script change reaches every house.",
+   "recovery": "Compare the script with master at the reviewed commit.",
+   "fix": "Hash the script too; take it from the tagged commit.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "Updated this deploy script"
+   ],
+   "attach": [
+    "Stage/Install output"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": ".github/workflows/release.yml",
+     "line": 141,
+     "contains": "FETCH_HEAD:ops/Deploy-MainServer.ps1"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 346,
+     "contains": "relVer -gt $DeployScriptVersion"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-C4",
+   "area": "deploy",
+   "severity": "S3",
+   "category": "security",
+   "title": "Nothing is code-signed",
+   "trigger": "A house with AllSigned execution policy; a substituted file.",
+   "behaviour": "No Authenticode signing of the exe or the script. SHA256 catches corruption, not substitution.",
+   "detection": "'is not digitally signed' when running the script.",
+   "impact": "Script blocked on locked-down houses; substitution undetected.",
+   "recovery": "-ExecutionPolicy Bypass where policy allows.",
+   "fix": "Signing step (rollout runbook step 3).",
+   "verified": "NOT VERIFIED: house execution policies.",
+   "symptoms": [
+    "is not digitally signed"
+   ],
+   "attach": [
+    "Get-ExecutionPolicy -List"
+   ],
+   "evidence": []
+  },
+  {
+   "id": "FP-DP-C5",
+   "area": "deploy",
+   "severity": "S4",
+   "category": "ci-release",
+   "title": "Release published with an asset missing",
+   "trigger": "Publish step fails part-way.",
+   "behaviour": "Stage refuses: 'Release vX has no asset …'. Safe.",
+   "detection": "That message.",
+   "impact": "Deploy delayed.",
+   "recovery": "Re-run the release workflow.",
+   "fix": "-",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "has no asset"
+   ],
+   "attach": [
+    "Stage output",
+    "Release asset list"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 243,
+     "contains": "has no asset"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-Q1",
+   "area": "deploy",
+   "severity": "S2",
+   "category": "qa-gate",
+   "title": "The QA gate is only the pre-release tick box",
+   "trigger": "Anyone with write access unticks pre-release; a pass is reversed after Stage.",
+   "behaviour": "qa and dev-kinetic both have write. 'The tagger does not pass' is by agreement only. Nothing records which SHA was passed. Install never checks GitHub again, so re-marking pre-release after Stage has no effect.",
+   "detection": "Release history only.",
+   "impact": "An unpassed or withdrawn build can be installed.",
+   "recovery": "Before Install, re-check the Release state on GitHub.",
+   "fix": "Install re-checks pre-release when online; the sign-off line carries the zip SHA.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "still a PRE-RELEASE"
+   ],
+   "attach": [
+    "Release page state",
+    "who unticked it"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 233,
+     "contains": "still a PRE-RELEASE"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 369,
+     "contains": "SHA256 no longer matches"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-Q2",
+   "area": "deploy",
+   "severity": "S2",
+   "category": "qa-gate",
+   "title": "The offline -Zip route skips the QA gate",
+   "trigger": "No internet on the house, so -Zip is used (handover 4c).",
+   "behaviour": "The pre-release check exists only in Get-ReleasePackage, which -Zip never calls. A build QA has not passed installs without -AllowPreRelease.",
+   "detection": "None.",
+   "impact": "Untested builds can reach offline houses.",
+   "recovery": "Check the Release is passed on GitHub before copying the zip over RDP.",
+   "fix": "Make -Zip require the Release notes file or an explicit -IConfirmPassed.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [
+    "Stage output",
+    "Release state"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 223,
+     "contains": "function Get-ReleasePackage"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 233,
+     "contains": "PRE-RELEASE"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-Q3",
+   "area": "deploy",
+   "severity": "S3",
+   "category": "qa-gate",
+   "title": "QA automation now triggers on every release build, but is unproven and half-blocked",
+   "trigger": "Every release build since 2026-11-28 (qa-kinetic.yml is on master), and every manual dispatch.",
+   "behaviour": "qa-kinetic.yml runs after each successful release build on the self-hosted runner labelled qa-kinetic (Umer's PC). Its README still says \"drafted, never run\". With no FIX simulator TC-06/TC-07 always fail, and the close step refuses while FIX is connected, so a cycle stops there once FIX connects.",
+   "detection": "QA-Kinetic runs in Actions: queued (runner not registered/online) or failed at TC-06/TC-07 or at the close step.",
+   "impact": "Automated evidence is partial; runs queue or fail when the runner is away.",
+   "recovery": "Mark TC-06/TC-07 BLOCKED with a reason (TEST-CASES.md); disconnect FIX by hand before the close step; keep the runner logged on.",
+   "fix": "Build the FIX simulator; watch the first real run (README asks for it).",
+   "verified": "VERIFIED in source on origin/master 9f09edc. NOT VERIFIED: any real run.",
+   "symptoms": [
+    "MainServer refuses to close with an active FIX session"
+   ],
+   "attach": [
+    "QA run log"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "ref": "origin/master",
+     "file": ".github/workflows/qa-kinetic.yml",
+     "line": 39,
+     "contains": "qa-kinetic"
+    },
+    {
+     "repo": "mainserver",
+     "ref": "origin/master",
+     "file": "ops/qa/README.md",
+     "line": 9,
+     "contains": "never run"
+    },
+    {
+     "repo": "mainserver",
+     "ref": "origin/master",
+     "file": "ops/qa/TEST-CASES.md",
+     "line": 17,
+     "contains": "TC-06, TC-07"
+    },
+    {
+     "repo": "mainserver",
+     "ref": "origin/master",
+     "file": "ops/qa/Invoke-QaCycle.ps1",
+     "line": 133,
+     "contains": "FIX is connected"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-Q4",
+   "area": "deploy",
+   "severity": "S3",
+   "category": "qa-gate",
+   "title": "QA installs the newest Release after a manual rebuild, not the rebuilt one",
+   "trigger": "A manual release run (not a tag push) triggers qa-kinetic.yml.",
+   "behaviour": "A manual run reports a branch as head_branch, so the QA workflow takes the newest Release instead.",
+   "detection": "QA run installs a different version from the one rebuilt.",
+   "impact": "QA results attached to the wrong version.",
+   "recovery": "Dispatch QA by hand with the version.",
+   "fix": "Pass the version through as a workflow output.",
+   "verified": "VERIFIED in source on origin/master 9f09edc.",
+   "symptoms": [],
+   "attach": [
+    "QA run log"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "ref": "origin/master",
+     "file": ".github/workflows/qa-kinetic.yml",
+     "line": 56,
+     "contains": "newest Release"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-Q5",
+   "area": "deploy",
+   "severity": "S3",
+   "category": "qa-gate",
+   "title": "QA runner unavailable, or a QA cycle stops part-way",
+   "trigger": "Runner logged off or rebooted; runner installed as a service; cycle interrupted.",
+   "behaviour": "Jobs queue while the runner is away. Session 0 is refused cleanly. A stopped cycle leaves the QA box half-way, and its Rollback advice has the FP-DP-H10 problem.",
+   "detection": "Queued QA runs; 'Running in session 0'.",
+   "impact": "QA blocked; QA box left mixed.",
+   "recovery": "Log the QA user on; run.cmd at logon; restore by hand as in FP-DP-H10.",
+   "fix": "See FP-DP-H10.",
+   "verified": "VERIFIED in source. NOT VERIFIED: queue timeout.",
+   "symptoms": [
+    "Running in session 0"
+   ],
+   "attach": [
+    "QA run log"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "ref": "origin/master",
+     "file": "ops/qa/Invoke-QaCycle.ps1",
+     "line": 253,
+     "contains": "session 0"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H1",
+   "area": "deploy",
+   "severity": "S3",
+   "category": "network-firewall",
+   "title": "House has no internet, or a firewall/proxy blocks GitHub",
+   "trigger": "No internet on the house server; firewall blocks api.github.com or the release-asset download host; a proxy needs authentication (407).",
+   "behaviour": "Invoke-GitHub has no proxy options. Reading the Release fails with 'Could not read Release vX from GitHub: <.NET message>'. Asset downloads are not wrapped, so a failure there shows only the raw .NET message. Nothing is changed except _deploy/downloads.",
+   "detection": "Stage stops with one of those messages.",
+   "impact": "Deploy blocked. Safe: nothing installed.",
+   "recovery": "Use the -Zip route: download zip + .sha256 on a PC, copy over RDP (handover 4c, 8). Mind FP-DP-Q2.",
+   "fix": "Wrap downloads; add -Proxy; name the hosts that must be allowed.",
+   "verified": "VERIFIED in source. NOT VERIFIED: which asset host the download redirects to; the download path has not been run on a house under PowerShell 5.1.",
+   "symptoms": [
+    "Could not read Release .* from GitHub: .*(Unable to connect|remote name could not be resolved|timed out|actively refused|\\(407\\)|proxy)",
+    "The remote name could not be resolved",
+    "\\(407\\)",
+    "Proxy Authentication Required"
+   ],
+   "attach": [
+    "full Stage output",
+    "_deploy/deploy-*-Stage.log",
+    "Test-NetConnection api.github.com -Port 443"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 194,
+     "contains": "function Invoke-GitHub"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 198,
+     "contains": "Invoke-WebRequest"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 229,
+     "contains": "Could not read Release"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H2",
+   "area": "deploy",
+   "severity": "S3",
+   "category": "network-firewall",
+   "title": "TLS 1.2 not available on the house server",
+   "trigger": "Old .NET, TLS 1.2 disabled in SChannel, or missing ciphers GitHub requires.",
+   "behaviour": "The script adds TLS 1.2 (3072) to the allowed protocols; that needs .NET 4.5+. Otherwise the connection is closed during the handshake.",
+   "detection": "'The underlying connection was closed' / 'Could not create SSL/TLS secure channel'.",
+   "impact": "Deploy blocked. Safe.",
+   "recovery": "-Zip route; ask house IT to enable TLS 1.2.",
+   "fix": "Add this cause to handover section 8.",
+   "verified": "VERIFIED in source. NOT VERIFIED on houses.",
+   "symptoms": [
+    "underlying connection was closed",
+    "Could not create SSL/TLS secure channel"
+   ],
+   "attach": [
+    "Stage output",
+    "[Net.ServicePointManager]::SecurityProtocol",
+    ".NET release key"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 195,
+     "contains": "3072"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H3",
+   "area": "deploy",
+   "severity": "S3",
+   "category": "deploy",
+   "title": "GitHub token missing, expired, unapproved, or saved by another user",
+   "trigger": "SaveToken not done for this Windows user; token expired (401); token unapproved or wrong repo (404); token saved by a different user or before a profile reset; a leftover CATS_DEPLOY_TOKEN environment variable.",
+   "behaviour": "No token: clear message. 401/404: wrapped as 'Could not read Release …'. A DPAPI file from another user fails in ConvertTo-SecureString with 'Key not valid for use in specified state', also shown as 'Could not read Release …' (misleading). Run-as-different-user changes LOCALAPPDATA. A failed SaveToken writes no log.",
+   "detection": "Those messages.",
+   "impact": "Deploy blocked. Safe.",
+   "recovery": "SaveToken again as the deploying user (handover 4c step 2); new token if expired.",
+   "fix": "Catch the DPAPI error separately with its own message.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "No GitHub token for Windows user",
+    "\\(401\\)",
+    "401 \\(Unauthorized\\)",
+    "Bad credentials",
+    "Key not valid for use in specified state",
+    "\\(404\\)",
+    "404 \\(Not Found\\)",
+    "Nothing saved"
+   ],
+   "attach": [
+    "Stage output (the token never appears in it)",
+    "whoami"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 186,
+     "contains": "No GitHub token for Windows user"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 188,
+     "contains": "ConvertTo-SecureString"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 184,
+     "contains": "CATS_DEPLOY_TOKEN"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 215,
+     "contains": "Nothing saved"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H4",
+   "area": "deploy",
+   "severity": "S3",
+   "category": "deploy",
+   "title": "Cached .sha256 makes SHA256 MISMATCH repeat forever",
+   "trigger": "A Release's assets were replaced (FP-DP-C2) after a house downloaded them once.",
+   "behaviour": "A cached file with the right size is not downloaded again. A .sha256 file always has the same size, so the old one is kept; the new zip fails 'SHA256 MISMATCH … download it again', and Stage repeats the failure every time.",
+   "detection": "SHA256 MISMATCH on every Stage of the same version.",
+   "impact": "Deploy blocked; the advice 'download again' does not help.",
+   "recovery": "Delete <InstallDir>/_deploy/downloads/v<ver> and Stage again; then ask why the asset changed (FP-DP-C2).",
+   "fix": "Compare by hash/etag, not size.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "SHA256 MISMATCH"
+   ],
+   "attach": [
+    "Stage output",
+    "dir of _deploy/downloads/v<ver>"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 246,
+     "contains": ".Length -eq"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H5",
+   "area": "deploy",
+   "severity": "S4",
+   "category": "deploy",
+   "title": "SHA256 mismatch on a damaged or wrong download",
+   "trigger": "Partial or wrong download; renamed file.",
+   "behaviour": "Stage stops before unpacking; Install re-checks and stops too. Safe.",
+   "detection": "'SHA256 MISMATCH' / 'SHA256 no longer matches'.",
+   "impact": "Deploy delayed.",
+   "recovery": "Download again from the Release (handover 8). If it repeats, see FP-DP-H4.",
+   "fix": "-",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "SHA256 MISMATCH",
+    "SHA256 no longer matches"
+   ],
+   "attach": [
+    "Stage output"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 297,
+     "contains": "SHA256 MISMATCH"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H6",
+   "area": "deploy",
+   "severity": "S2",
+   "category": "deploy",
+   "title": "A half-unpacked stage folder is installed as if complete",
+   "trigger": "Unpacking interrupted (disk full, antivirus, Ctrl+C), or antivirus quarantines a staged DLL.",
+   "behaviour": "Install re-hashes only the zip and only requires the exe in the stage folder, then copies what is there. Missing DLLs stay at the old version; the exe version check passes; it reports INSTALLED.",
+   "detection": "None at install; odd errors at runtime.",
+   "impact": "Mixed-version MainServer on a house.",
+   "recovery": "Stage again (it deletes the stage folder first), then Install.",
+   "fix": "Compare the stage folder's file list and hashes with the zip before copying.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [
+    "Stage and Install output",
+    "file versions of the DLLs in the install folder"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 305,
+     "contains": "ExtractToDirectory"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 366,
+     "contains": "Not staged yet"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H7",
+   "area": "deploy",
+   "severity": "S3",
+   "category": "deploy",
+   "title": "FIX sequence numbers not recorded before install",
+   "trigger": "Stage run while MainServer is closed or metrics do not answer, or Stage re-run after closing.",
+   "behaviour": "pre-install.txt is overwritten without sequence numbers; Check then cannot compare and only warns.",
+   "detection": "Check: 'No before-numbers to compare'.",
+   "impact": "A sequence reset after the deploy goes unnoticed.",
+   "recovery": "Handover 6c says stop and ask if Stage could not record them.",
+   "fix": "Do not overwrite a pre-install.txt that has numbers with one that has none.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "No before-numbers to compare"
+   ],
+   "attach": [
+    "Stage and Check output"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 336,
+     "contains": "pre-install.txt"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 497,
+     "contains": "No before-numbers"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H8",
+   "area": "deploy",
+   "severity": "S4",
+   "category": "deploy",
+   "title": "Deploy script will not run",
+   "trigger": "Execution policy set by Group Policy; install folder not writable.",
+   "behaviour": "-ExecutionPolicy Bypass does not override a machine Group Policy. Creating _deploy is outside the try, so a permission error shows raw. Nothing changed.",
+   "detection": "'running scripts is disabled on this system'; raw access-denied error.",
+   "impact": "Deploy blocked. Safe.",
+   "recovery": "Elevated PowerShell; ask house IT about policy.",
+   "fix": "-",
+   "verified": "VERIFIED in source. NOT VERIFIED: house policies.",
+   "symptoms": [
+    "running scripts is disabled on this system",
+    "Access to the path .* is denied"
+   ],
+   "attach": [
+    "Get-ExecutionPolicy -List",
+    "the error"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 575,
+     "contains": "New-Item"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H9",
+   "area": "deploy",
+   "severity": "S4",
+   "category": "deploy",
+   "title": "MainServer not closed, or PowerShell not elevated",
+   "trigger": "Install run before MainServer closed; non-elevated PowerShell; the same folder reached by another path.",
+   "behaviour": "Install stops with a clear message. Safe. But the same folder via a junction or mapped drive is treated as 'a DIFFERENT folder … carrying on', which leads to locked files and FP-DP-H10.",
+   "detection": "'MainServer is still RUNNING from' / 'Windows will not say from which folder' / 'running from a DIFFERENT folder'.",
+   "impact": "Delay; or, with the junction case, a failed copy.",
+   "recovery": "Close it the normal way; elevated PowerShell (handover 8).",
+   "fix": "Compare resolved real paths.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "MainServer is still RUNNING from",
+    "Windows will not say from which folder",
+    "running from a DIFFERENT folder"
+   ],
+   "attach": [
+    "Install output",
+    "ExecutablePath of the running process"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 154,
+     "contains": "still RUNNING"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 157,
+     "contains": "Windows will not say from which folder"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 159,
+     "contains": "DIFFERENT folder"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H10",
+   "area": "deploy",
+   "severity": "S1",
+   "category": "deploy",
+   "title": "Install fails part-way and Rollback cannot undo it",
+   "trigger": "Locked file, antivirus, disk full, access denied or a killed session during the copy; copy check or exe version check fails.",
+   "behaviour": "last-install.txt is written only after success, so a failed Install leaves no Rollback record. The message says 'Run -Action Rollback', but Rollback either says 'No previous Install recorded here' (first deploy on that server) or restores the PREVIOUS deploy's backup - possibly two versions back, keeping DLLs from the failed copy.",
+   "detection": "'Copy check failed for …' / 'Installed exe reports …' / a raw IO error.",
+   "impact": "House left with mixed binaries before market open; the documented recovery (handover 8) does not work.",
+   "recovery": "Restore by hand from <InstallDir>/_deploy/backup/<stamp>-was-<old>/ (made before copying), and delete the files listed in its _added-files.txt. Then Check -ExpectedVersion <old>. Call Muhib.",
+   "fix": "Write a 'pending install' record before copying; Rollback uses it.",
+   "verified": "VERIFIED in source (re-read 2026-12-02).",
+   "symptoms": [
+    "Copy check failed for",
+    "Installed exe reports .* expected",
+    "No previous Install recorded here"
+   ],
+   "attach": [
+    "full Install output",
+    "_deploy/deploy-*-Install.log",
+    "dir of _deploy/backup"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 399,
+     "contains": "Copy check failed"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 403,
+     "contains": "Installed exe reports"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 407,
+     "contains": "last-install.txt"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 520,
+     "contains": "No previous Install recorded here"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H11",
+   "area": "deploy",
+   "severity": "S1",
+   "category": "deploy",
+   "title": "Running Install again after a partial install makes it worse",
+   "trigger": "Re-running Install after FP-DP-H10.",
+   "behaviour": "The plan treats files already copied as unchanged, so the new backup lacks their originals, and oldVer may already read as the new version. A later Rollback 'succeeds' without restoring anything, or leaves mixed DLLs.",
+   "detection": "Second Install reports fewer files; Rollback restores the wrong set.",
+   "impact": "The good backup is no longer the one Rollback uses.",
+   "recovery": "Do NOT re-run Install after a partial failure; restore by hand (FP-DP-H10).",
+   "fix": "Same as FP-DP-H10.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [
+    "both Install outputs",
+    "dir of _deploy/backup"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 372,
+     "contains": "$oldVer = Get-FileVer"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 378,
+     "contains": "Get-Plan"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H12",
+   "area": "deploy",
+   "severity": "S4",
+   "category": "deploy",
+   "title": "Disk full while backing up",
+   "trigger": "Not enough space for the backup.",
+   "behaviour": "Fails before any install file changes. Safe.",
+   "detection": "'There is not enough space on the disk'.",
+   "impact": "Deploy blocked.",
+   "recovery": "Free space; Install again.",
+   "fix": "Check free space in Stage.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "There is not enough space on the disk"
+   ],
+   "attach": [
+    "Install output",
+    "free space"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 387,
+     "contains": "Copy-Item"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H13",
+   "area": "deploy",
+   "severity": "S2",
+   "category": "network-firewall",
+   "title": "RDP or network drop during Install",
+   "trigger": "Operator's internet or the house link drops mid-install.",
+   "behaviour": "The copy carries on in the disconnected session unless a policy ends disconnected sessions; if the session is killed, the result is FP-DP-H10.",
+   "detection": "Reconnect and read the transcript log.",
+   "impact": "Unknown state until someone reconnects.",
+   "recovery": "Reconnect to the SAME session; read _deploy/deploy-*-Install.log; if incomplete, FP-DP-H10.",
+   "fix": "Run Install via a scheduled task or 'start /b' so it outlives the RDP session.",
+   "verified": "NOT VERIFIED per house (session policies).",
+   "symptoms": [],
+   "attach": [
+    "_deploy/deploy-*-Install.log"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 393,
+     "contains": "foreach ($rel in $toCopy)"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H14",
+   "area": "deploy",
+   "severity": "S2",
+   "category": "deploy",
+   "title": "Metrics off makes Check fail a healthy MainServer and advise rollback",
+   "trigger": "MetricsHttpEnabled missing or false; port 8090 taken by another app.",
+   "behaviour": "MainServer metrics are off by default. Check still tries the endpoint and fails 'did not answer', or with the key false gives warnings and a failure. Either way it ends 'CHECK FAILED … run -Action Rollback'. Handover 6d has no row for this.",
+   "detection": "'did not answer' / 'MetricsHttpEnabled=… cannot be checked over HTTP'.",
+   "impact": "A needless rollback of a good deploy.",
+   "recovery": "Set MetricsHttpEnabled=true (handover 4c step 5), restart after close, Check again. Do not roll back for this alone.",
+   "fix": "Check should say 'cannot verify' instead of FAILED when metrics are off.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "did not answer",
+    "cannot be checked over HTTP"
+   ],
+   "attach": [
+    "Check output",
+    "PipelineConfig.txt metrics lines"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 461,
+     "contains": "cannot be checked over HTTP"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 478,
+     "contains": "did not answer"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 514,
+     "contains": "CHECK FAILED"
+    },
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/Rearchitecture/MetricsHttpServer.cs",
+     "line": 14,
+     "contains": "OFF by default"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H15",
+   "area": "deploy",
+   "severity": "S2",
+   "category": "fix-session",
+   "title": "'Sender seq went DOWN' still ends as CHECK PASSED WITH WARNINGS",
+   "trigger": "Our FIX numbering went backwards after the deploy.",
+   "behaviour": "Sequence checks are warnings only, so Check ends 'CHECK PASSED WITH n WARNING(S)' and exit code 0. Only a person reading the output follows handover 6d 'Call Muhib now'.",
+   "detection": "'Sender seq went DOWN' in Check output.",
+   "impact": "A serious FIX state problem can be recorded as a pass.",
+   "recovery": "Call Muhib now (handover 6d / 11).",
+   "fix": "Treat 'Sender seq went DOWN' as a failure.",
+   "verified": "VERIFIED in source. NOT VERIFIED: whether event-log timestamps are UTC.",
+   "symptoms": [
+    "Sender seq went DOWN"
+   ],
+   "attach": [
+    "full Check output",
+    "FIX event-log lines (logon lines removed)"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 492,
+     "contains": "Sender seq went DOWN"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 511,
+     "contains": "CHECK PASSED WITH"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H16",
+   "area": "deploy",
+   "severity": "S4",
+   "category": "deploy",
+   "title": "Older builds without branches.connectedCount fail Check falsely",
+   "trigger": "Check -ExpectedVersion <old> after rolling back to a build older than 8.2.3.0.",
+   "behaviour": "A missing field reads as 0, giving 'No branches connected'.",
+   "detection": "'No branches connected' while branches are visibly connected.",
+   "impact": "Confusing result after a rollback.",
+   "recovery": "Check branches in the MainServer window.",
+   "fix": "Treat a missing field as unknown.",
+   "verified": "VERIFIED in source. NOT VERIFIED for builds before 8.2.3.0.",
+   "symptoms": [],
+   "attach": [
+    "Check output",
+    "/api/metrics JSON"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 473,
+     "contains": "connectedCount"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-H17",
+   "area": "deploy",
+   "severity": "S3",
+   "category": "deploy",
+   "title": "Rollback limits",
+   "trigger": "Needing to go back more than one install; backup deleted; config or FIX state changed.",
+   "behaviour": "One level only (the record is renamed after use). Program files only, never configs, store/ or FIX state. Only the exe version is checked after restore. 'Backup folder missing' if it was deleted.",
+   "detection": "'No previous Install recorded here' / 'Backup folder missing'.",
+   "impact": "Some failures cannot be undone by the script.",
+   "recovery": "Install the older passed Release with Stage/Install instead.",
+   "fix": "Hash-compare after restore.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "Backup folder missing"
+   ],
+   "attach": [
+    "Rollback output",
+    "dir of _deploy"
+   ],
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 523,
+     "contains": "Backup folder missing"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 549,
+     "contains": "rolled-back"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-G1",
+   "area": "deploy",
+   "severity": "S3",
+   "category": "network-firewall",
+   "title": "GitHub outage: no mirror for builds",
+   "trigger": "GitHub down, or the org locked out.",
+   "behaviour": "Stage fails as FP-DP-H1. -Zip also needs the file from GitHub, and the rollout runbook forbids copies from someone's machine. The only fallback is a server's own _deploy/downloads cache.",
+   "detection": "githubstatus.com; FP-DP-H1 messages from several places.",
+   "impact": "No deploys and no rollback to a version not already on the server.",
+   "recovery": "Wait; or use a version already in that server's _deploy/downloads.",
+   "fix": "Keep passed builds and their .sha256 in a second, access-controlled store.",
+   "verified": "VERIFIED from the runbook.",
+   "symptoms": [],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "catsinfra",
+     "file": "runbooks/github-org-kinetic-lane-rollout.md",
+     "line": 455,
+     "contains": "never use a copy from someone's machine"
+    }
+   ]
+  },
+  {
+   "id": "FP-DP-R1",
+   "area": "deploy",
+   "severity": "S4",
+   "category": "deploy",
+   "title": "Deploy record is manual; no register of houses",
+   "trigger": "Always.",
+   "behaviour": "The deploy issue is written by hand and nothing enforces it. There is no machine-readable record of what each house runs.",
+   "detection": "-",
+   "impact": "Unknown versions per house; slower incident response.",
+   "recovery": "-",
+   "fix": "Deploy incident/record files (this register's step 4) and a house register.",
+   "verified": "VERIFIED from the handover.",
+   "symptoms": [],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "catsinfra",
+     "file": "HANDOVER-KINETIC-QA-AND-DEPLOY.md",
+     "line": 424,
+     "contains": "register of houses"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-01",
+   "area": "qa-console",
+   "severity": "S3",
+   "category": "network-firewall",
+   "title": "Internet, firewall or proxy blocks github.com: dashboard hangs",
+   "trigger": "No internet on the QA PC, or packets to github.com silently dropped.",
+   "behaviour": "gh() has no timeout. /api/status waits on gh calls; /api/releases starts up to 15x3 gh processes. The browser fetch has no timeout either. A DNS failure gives a quick 502; dropped packets leave 'Loading…' forever.",
+   "detection": "Overview stuck on Loading; many gh.exe processes in Task Manager.",
+   "impact": "Console unusable; gh processes pile up.",
+   "recovery": "Fix the connection; restart the console.",
+   "fix": "Kill gh after 20-30 s; AbortController in the page.",
+   "verified": "VERIFIED in source. NOT VERIFIED: how long gh itself waits.",
+   "symptoms": [
+    "error connecting to api\\.github\\.com",
+    "dial tcp",
+    "i/o timeout"
+   ],
+   "attach": [
+    "console window output"
+   ],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "lib/gh.mjs",
+     "line": 20,
+     "contains": "spawn('gh'"
+    },
+    {
+     "repo": "qaconsole",
+     "file": "public/app.js",
+     "line": 13,
+     "contains": "fetch(path, opts)"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-02",
+   "area": "qa-console",
+   "severity": "S4",
+   "category": "tooling",
+   "title": "Network errors shown as 'release not found'",
+   "trigger": "Offline or GitHub error while reading a Release.",
+   "behaviour": "getRelease turns every error into 404 'not found or not readable'.",
+   "detection": "That message while the Release exists.",
+   "impact": "Misleading; wastes time.",
+   "recovery": "Check the network first.",
+   "fix": "Pass the real error through as 502.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "not found or not readable"
+   ],
+   "attach": [
+    "the message"
+   ],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 122,
+     "contains": "not found or not readable"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-03",
+   "area": "qa-console",
+   "severity": "S3",
+   "category": "qa-gate",
+   "title": "GitHub login cached for the life of the server",
+   "trigger": "gh auth switch / re-login as another account while the console runs.",
+   "behaviour": "currentUser is cached, so the 'you tagged it' rule compares against the old login while gh release edit runs as the new one.",
+   "detection": "None.",
+   "impact": "The tagger rule can be bypassed by accident.",
+   "recovery": "Restart the console after any gh auth change.",
+   "fix": "Look the user up again on every Pass/Fail.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "lib/gh.mjs",
+     "line": 46,
+     "contains": "currentUser"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-04",
+   "area": "qa-console",
+   "severity": "S4",
+   "category": "tooling",
+   "title": "Claude CLI missing or cats-infra folder wrong",
+   "trigger": "claude not on PATH; catsInfraDir wrong in config.json.",
+   "behaviour": "A missing CLI shows 'not found' on Overview. A wrong folder fails the spawn with ENOENT and the message blames claude.",
+   "detection": "Overview card; ENOENT in chat.",
+   "impact": "Ask Claude / drafting unavailable.",
+   "recovery": "Fix config.json paths; install Claude Code.",
+   "fix": "Check the folder before spawning.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "ENOENT"
+   ],
+   "attach": [
+    "config.json (no secrets in it)"
+   ],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 241,
+     "contains": "'not found'"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-05",
+   "area": "qa-console",
+   "severity": "S3",
+   "category": "network-firewall",
+   "title": "Claude not signed in or Anthropic API unreachable: 'Thinking…' forever",
+   "trigger": "Firewall/proxy blocks the Anthropic API; login expired.",
+   "behaviour": "No timeout on Claude jobs; they are hidden from the jobs list, so the UI cannot stop them.",
+   "detection": "'Thinking…' that never ends; claude processes in Task Manager.",
+   "impact": "Orphaned processes.",
+   "recovery": "Run claude in a terminal to see the error; end the processes.",
+   "fix": "Timeout and a Stop button in chat.",
+   "verified": "VERIFIED in source. NOT VERIFIED: how long the CLI retries.",
+   "symptoms": [],
+   "attach": [
+    "output of claude in a terminal"
+   ],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "lib/jobs.mjs",
+     "line": 75,
+     "contains": "child.on('close'"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-06",
+   "area": "qa-console",
+   "severity": "S3",
+   "category": "tooling",
+   "title": "A local QA job hangs with no time limit",
+   "trigger": "A download or script step hangs (e.g. FP-DP-H1 with dropped packets).",
+   "behaviour": "runProcess has no timeout and the deploy script's downloads have no -TimeoutSec. The single-job lock is held until someone presses Stop. The workflow is capped at 30 minutes; the console is not.",
+   "detection": "A job running far longer than usual.",
+   "impact": "No other local job can start.",
+   "recovery": "Stop the job; see FP-QC-07.",
+   "fix": "Job time limit.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [
+    "job log from data/jobs"
+   ],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "lib/jobs.mjs",
+     "line": 75,
+     "contains": "close"
+    },
+    {
+     "repo": "mainserver",
+     "file": "ops/Deploy-MainServer.ps1",
+     "line": 198,
+     "contains": "Invoke-WebRequest"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-07",
+   "area": "qa-console",
+   "severity": "S2",
+   "category": "tooling",
+   "title": "Stop does not confirm the kill, and can cut an Install in half",
+   "trigger": "Pressing Stop during a local Full cycle.",
+   "behaviour": "taskkill runs without checking its result and '[stopped by user]' is printed regardless. Killing during Install gives FP-DP-H10 on the QA box. There is no Rollback button.",
+   "detection": "'[stopped by user]' in the job log.",
+   "impact": "QA box left half-installed.",
+   "recovery": "Restore by hand (FP-DP-H10).",
+   "fix": "Watch the exit; refuse Stop during the copy step.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "\\[stopped by user\\]"
+   ],
+   "attach": [
+    "job log"
+   ],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "lib/jobs.mjs",
+     "line": 103,
+     "contains": "taskkill"
+    },
+    {
+     "repo": "qaconsole",
+     "file": "lib/jobs.mjs",
+     "line": 104,
+     "contains": "stopped by user"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-08",
+   "area": "qa-console",
+   "severity": "S3",
+   "category": "tooling",
+   "title": "Job lock may never be released",
+   "trigger": "A child started by the job (e.g. MainServer via Start-Process) inherits the output pipes.",
+   "behaviour": "A job finishes only on 'close', which waits for every handle on its pipes.",
+   "detection": "Job stays 'running' after the script ended.",
+   "impact": "No new local job until the console restarts.",
+   "recovery": "Restart the console.",
+   "fix": "Also listen for 'exit'.",
+   "verified": "NOT VERIFIED.",
+   "symptoms": [],
+   "attach": [
+    "job log"
+   ],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "lib/jobs.mjs",
+     "line": 75,
+     "contains": "close"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-09",
+   "area": "qa-console",
+   "severity": "S3",
+   "category": "tooling",
+   "title": "Console restart loses jobs, lock and token",
+   "trigger": "Console window closed or crashed during a job.",
+   "behaviour": "Jobs, the lock and the token are in memory. The page then says 'wrong session token' until reloaded; a PowerShell child may keep running and a second Full cycle can start.",
+   "detection": "'Missing or wrong session token. Reload the page.'",
+   "impact": "Two installs at once on the QA box possible.",
+   "recovery": "Check Task Manager for powershell.exe running Invoke-QaCycle before starting another.",
+   "fix": "Lock file with PID, checked at startup.",
+   "verified": "VERIFIED in source. NOT VERIFIED: orphaned children after a crash.",
+   "symptoms": [
+    "wrong session token"
+   ],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 30,
+     "contains": "randomBytes"
+    },
+    {
+     "repo": "qaconsole",
+     "file": "lib/jobs.mjs",
+     "line": 24,
+     "contains": "exclusive"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-10",
+   "area": "qa-console",
+   "severity": "S3",
+   "category": "tooling",
+   "title": "Live-output drop gives a cut-off Claude answer as if complete",
+   "trigger": "The SSE stream drops mid-answer.",
+   "behaviour": "With partial text, onerror resolves as if the answer were complete; 'Draft with Claude' can then post a cut-off deploy issue.",
+   "detection": "Answer ends mid-sentence.",
+   "impact": "Incomplete deploy issue filed.",
+   "recovery": "Re-read before filing.",
+   "fix": "Reject on error and show 'connection lost'.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "public/app.js",
+     "line": 666,
+     "contains": "else resolve(text)"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-11",
+   "area": "qa-console",
+   "severity": "S4",
+   "category": "tooling",
+   "title": "Stream ping timer outlives the job",
+   "trigger": "A job ends while a browser is still attached.",
+   "behaviour": "The ping timer is cleared only on request close, not when the job ends; a write after end could raise an unhandled error.",
+   "detection": "Console crash with a write-after-end error.",
+   "impact": "Console restart (FP-QC-09).",
+   "recovery": "Restart the console.",
+   "fix": "Clear the timer at job end.",
+   "verified": "NOT VERIFIED.",
+   "symptoms": [
+    "write after end"
+   ],
+   "attach": [
+    "console window output"
+   ],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "lib/jobs.mjs",
+     "line": 115,
+     "contains": "setInterval"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-12",
+   "area": "qa-console",
+   "severity": "S2",
+   "category": "qa-gate",
+   "title": "Pass gate trusts the record the browser sends",
+   "trigger": "Empty automatic results; TEST-CASES.md missing (true on the current branch); a crafted request.",
+   "behaviour": "auto, manual and verdict come from the request body. An empty auto list passes; a missing TEST-CASES.md gives manual=[] which also passes. The UI only warns.",
+   "detection": "Sign-off line showing 0 PASS / 0 manual.",
+   "impact": "A Release can be passed with no evidence.",
+   "recovery": "Re-mark as pre-release (handover 5d step 3) and test properly.",
+   "fix": "Server reads qa-results-<ver>.json and TEST-CASES.md itself and refuses when empty.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [
+    "the QA record file from data/records"
+   ],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 323,
+     "contains": "b.record"
+    },
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 146,
+     "contains": "TEST-CASES.md"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-13",
+   "area": "qa-console",
+   "severity": "S2",
+   "category": "qa-gate",
+   "title": "'You tagged it' rule fails open when the tagger is unknown",
+   "trigger": "Tagger lookups fail (offline, rate limit) or the tag is lightweight.",
+   "behaviour": "With source 'unknown' both comparisons are false and Pass is allowed.",
+   "detection": "Record says 'Tagged by: unknown'.",
+   "impact": "The handover's one unenforceable rule is unenforced.",
+   "recovery": "Check the tagger on GitHub by hand before passing.",
+   "fix": "Refuse Pass when the tagger is unknown.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "Tagged by: unknown"
+   ],
+   "attach": [
+    "the QA record"
+   ],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 101,
+     "contains": "source: 'unknown'"
+    },
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 340,
+     "contains": "tagger.login"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-14",
+   "area": "qa-console",
+   "severity": "S2",
+   "category": "qa-gate",
+   "title": "'QA run in progress' check fails open",
+   "trigger": "Offline or logged out of gh; a run in 'waiting'/'pending'/'requested' state.",
+   "behaviour": "qaRunInProgress returns null on any error and matches only in_progress/queued, so Full cycle is allowed while a workflow install runs.",
+   "detection": "Two installs on the QA box at once.",
+   "impact": "Corrupted QA install and results.",
+   "recovery": "Check Actions before starting a local cycle.",
+   "fix": "Fail closed; match every non-completed status.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 128,
+     "contains": "in_progress"
+    },
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 129,
+     "contains": "catch { return null; }"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-15",
+   "area": "qa-console",
+   "severity": "S2",
+   "category": "qa-gate",
+   "title": "Other ways two installs overlap on the QA box",
+   "trigger": "Dispatch while a local job runs; local tests during a workflow run; workflow_run fires mid local cycle.",
+   "behaviour": "Dispatch never checks the local lock; local tests don't check the workflow. A tests run can overwrite the workflow's qa-results-<ver>.json.",
+   "detection": "Interleaved logs; results file from the wrong run.",
+   "impact": "Wrong evidence behind a pass.",
+   "recovery": "Re-run cleanly.",
+   "fix": "Check both directions; a lock file the workflow also respects.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 265,
+     "contains": "qaRunInProgress"
+    },
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 295,
+     "contains": "Test-MainServerRelease.ps1"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-16",
+   "area": "qa-console",
+   "severity": "S4",
+   "category": "tooling",
+   "title": "QA scripts missing on the checked-out branch",
+   "trigger": "The kinetic-mainserver clone is checked out on a branch without ops/qa/. On 2026-12-02 this PC's clone was on devsecops/free-guards; the QA scripts have been on master since 2026-11-28.",
+   "behaviour": "Throws HTTP 500 with a stack trace in the console window.",
+   "detection": "'… not found. Is the qa/kinetic-auto-install branch checked out'.",
+   "impact": "Local tests and cycles unavailable.",
+   "recovery": "In the clone: git checkout master, then git pull.",
+   "fix": "Return 412 with the same message.",
+   "verified": "VERIFIED on this PC.",
+   "symptoms": [
+    "qa/kinetic-auto-install branch checked out"
+   ],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 286,
+     "contains": "HttpError(500"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-17",
+   "area": "qa-console",
+   "severity": "S3",
+   "category": "qa-gate",
+   "title": "PASS record saved even when the GitHub edit fails",
+   "trigger": "gh release edit fails (network, auth) after the record is written.",
+   "behaviour": "saveRecord(PASS) runs before gh release edit. Each retry adds another PASS file; the UI never lists records.",
+   "detection": "PASS files in data/records for a Release that is still pre-release.",
+   "impact": "Local record disagrees with GitHub.",
+   "recovery": "Trust GitHub's pre-release flag; delete the stray records.",
+   "fix": "Save as PENDING, rename after gh succeeds.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 346,
+     "contains": "saveRecord(ver, 'PASS'"
+    },
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 349,
+     "contains": "'release', 'edit'"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-18",
+   "area": "qa-console",
+   "severity": "S4",
+   "category": "qa-gate",
+   "title": "Release notes edited meanwhile are overwritten on Pass",
+   "trigger": "Someone edits the Release notes between page load and Pass.",
+   "behaviour": "The body is read once and rewritten in full.",
+   "detection": "Lost edits in the Release notes.",
+   "impact": "Lost notes.",
+   "recovery": "Restore from the Release edit history.",
+   "fix": "Re-read the body just before editing.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 349,
+     "contains": "rel.body"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-19",
+   "area": "qa-console",
+   "severity": "S4",
+   "category": "qa-gate",
+   "title": "Fail can open duplicate issues",
+   "trigger": "A timeout after GitHub created the issue, then a retry.",
+   "behaviour": "The FAIL record is written first; a retry creates another issue.",
+   "detection": "Two 'QA FAIL v<ver>' issues.",
+   "impact": "Noise.",
+   "recovery": "Close the duplicate.",
+   "fix": "Search for an open 'QA FAIL v<ver>' issue first.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 370,
+     "contains": "QA FAIL v"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-20",
+   "area": "qa-console",
+   "severity": "S4",
+   "category": "security",
+   "title": "Issue titles were not redacted (fixed 2026-12-02)",
+   "trigger": "A secret typed or pasted into the one-line reason or the deploy issue title.",
+   "behaviour": "Until 2026-12-02 bodies went through redact() but titles did not. Now the QA FAIL title, the deploy issue title and every bug-portal title are redacted too.",
+   "detection": "-",
+   "impact": "A secret published in a GitHub issue title.",
+   "recovery": "If a secret was published in a title before the fix: edit the title, rotate the secret.",
+   "fix": "Done 2026-12-02 (server.mjs, lib/bugportal.mjs).",
+   "verified": "FIXED 2026-12-02; tested in tools/selftest.mjs (portal title redaction).",
+   "symptoms": [],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 370,
+     "contains": "redact(`QA FAIL v${ver}: ${line}`)"
+    },
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 467,
+     "contains": "redact(title)"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-21",
+   "area": "qa-console",
+   "severity": "S4",
+   "category": "security",
+   "title": "Redaction rules missed common secret shapes (widened 2026-12-02)",
+   "trigger": "JSON \"password\": \"x\", <Password>, -Password x, 'Password is x', <SOH>554= or ;554=, FIX with spaces between fields, API keys.",
+   "behaviour": "Until 2026-12-02 these passed through lib/redact.mjs unchanged: JSON \"password\": \"x\", <Password>, -Password x, \"password is x\", 554= after ; or SOH, FIX logons with spaces between fields, Anthropic/AWS/Slack/JWT tokens. All are now removed. Any new shape still gets through until a rule is added.",
+   "detection": "-",
+   "impact": "Secrets reach GitHub, Claude or the bug portal.",
+   "recovery": "Rotate any secret that was sent before the fix.",
+   "fix": "Done 2026-12-02; 22 cases in tools/selftest.mjs. Add a case there for every new secret shape found.",
+   "verified": "FIXED 2026-12-02; tested in tools/selftest.mjs.",
+   "symptoms": [],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "lib/redact.mjs",
+     "line": 12,
+     "contains": "554|925"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-22",
+   "area": "qa-console",
+   "severity": "S3",
+   "category": "security",
+   "title": "Claude's file reads are not redacted",
+   "trigger": "Claude reads a config file containing a secret while answering.",
+   "behaviour": "Only the prompt is redacted. Read/Grep/Agent can read config files and send them to the API unredacted.",
+   "detection": "-",
+   "impact": "A secret leaves the PC.",
+   "recovery": "Rotate the secret.",
+   "fix": "Deny-rules for secret-bearing files in the Claude settings used by the console.",
+   "verified": "NOT VERIFIED: whether Read can reach paths outside the two repositories.",
+   "symptoms": [],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "lib/claude.mjs",
+     "line": 14,
+     "contains": "'Read'"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-23",
+   "area": "qa-console",
+   "severity": "S3",
+   "category": "tooling",
+   "title": "Dry run is not as dry as it looks",
+   "trigger": "Using start.cmd dry to try things out.",
+   "behaviour": "Full cycle and tests still install on this PC; PASS/FAIL records are saved with no dry marker; the badge hides if status hangs; start.cmd uses 'set' without setlocal, so a later normal start from the same terminal is still dry.",
+   "detection": "Records that never reached GitHub; a 'normal' run that changes nothing.",
+   "impact": "Confusion about what happened.",
+   "recovery": "Start the console from a new terminal / double-click.",
+   "fix": "Block local jobs in dry run; mark records DRY; setlocal.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "DRY RUN"
+   ],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "start.cmd",
+     "line": 7,
+     "contains": "set QA_CONSOLE_DRY_RUN=1"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-24",
+   "area": "qa-console",
+   "severity": "S3",
+   "category": "security",
+   "title": "Any local process can get the session token",
+   "trigger": "Another Windows user or process on the same PC (including the runner account).",
+   "behaviour": "GET / hands out the token to any local caller with the right Host header. It also appears in SSE URLs.",
+   "detection": "-",
+   "impact": "Another local user can pass Releases as your gh identity.",
+   "recovery": "-",
+   "fix": "Per-user secret file or named pipe.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 506,
+     "contains": "__QA_TOKEN__"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-25",
+   "area": "qa-console",
+   "severity": "S4",
+   "category": "tooling",
+   "title": "Port 4317 in use, or the browser opens before the server",
+   "trigger": "A second console, or another app on 4317; slow Node start.",
+   "behaviour": "No server 'error' handler, so EADDRINUSE crashes with a stack trace. start.cmd opens the browser before Node starts, and hardcodes 4317 (ignores QA_CONSOLE_PORT).",
+   "detection": "EADDRINUSE in the console window; browser 'can't reach'.",
+   "impact": "Console does not start, or the page talks to an old instance.",
+   "recovery": "Close the other instance; reload the page.",
+   "fix": "Handle the error; open the browser from inside listen.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [
+    "EADDRINUSE"
+   ],
+   "attach": [
+    "console window output"
+   ],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 532,
+     "contains": "server.listen"
+    },
+    {
+     "repo": "qaconsole",
+     "file": "start.cmd",
+     "line": 8,
+     "contains": "127.0.0.1:4317"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-26",
+   "area": "qa-console",
+   "severity": "S4",
+   "category": "tooling",
+   "title": "Node version not checked",
+   "trigger": "Node 16 or older; an npm-installed claude.cmd on Node 18.20.2+.",
+   "behaviour": "Without global fetch the metrics call fails silently and shows 'MainServer not answering'. Newer Node refuses to spawn .cmd shims without a shell.",
+   "detection": "MainServer shown down while it runs.",
+   "impact": "Misleading Overview.",
+   "recovery": "Install Node 18+ (v24 on this PC, 2026-12-02).",
+   "fix": "Check process.versions at startup.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [
+    "node --version"
+   ],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 91,
+     "contains": "fetch("
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-27",
+   "area": "qa-console",
+   "severity": "S4",
+   "category": "tooling",
+   "title": "houses.json written non-atomically",
+   "trigger": "Crash or full disk while saving a house.",
+   "behaviour": "A corrupt file reads back as [], and the next save drops every other house.",
+   "detection": "Deploy helper shows no houses.",
+   "impact": "Lost house list.",
+   "recovery": "Re-enter houses.",
+   "fix": "Write to a temp file and rename.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "server.mjs",
+     "line": 198,
+     "contains": "writeFileSync(HOUSES"
+    }
+   ]
+  },
+  {
+   "id": "FP-QC-28",
+   "area": "qa-console",
+   "severity": "S4",
+   "category": "tooling",
+   "title": "Job log writes fail silently; job events kept in memory",
+   "trigger": "Disk full; a long-running console.",
+   "behaviour": "appendFile errors are ignored; every job event stays in memory.",
+   "detection": "Missing job logs; memory growth.",
+   "impact": "Lost evidence; slow console after days.",
+   "recovery": "Restart the console.",
+   "fix": "Report log write errors; cap events per job.",
+   "verified": "VERIFIED in source.",
+   "symptoms": [],
+   "attach": [],
+   "evidence": [
+    {
+     "repo": "qaconsole",
+     "file": "lib/jobs.mjs",
+     "line": 43,
+     "contains": "appendFile"
+    }
+   ]
+  }
+ ],
+ "ruledOut": [
+  {
+   "claim": "Internet loss on the house server stops MainServer",
+   "finding": "Not on its own. The order path has no internet dependency. The only internet endpoints (activation in IActivationClient.dll) are called from validateApplication(), whose only call is commented out; the update check runs only from a menu. What stops trading is a firewall or link drop on the specific LAN/VPN/leased-line links in the port matrix.",
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
+     "line": 389,
+     "contains": "//  validateApplication();"
+    }
+   ]
+  },
+  {
+   "claim": "Windows Firewall blocks the deploy Check's metrics call",
+   "finding": "Unlikely: metrics bind to localhost by default and Windows Firewall does not filter loopback. Third-party endpoint tools: NOT VERIFIED.",
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/Rearchitecture/MetricsHttpServer.cs",
+     "line": 61,
+     "contains": "localhost"
+    }
+   ]
+  }
+ ]
+}

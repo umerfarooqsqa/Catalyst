@@ -6,6 +6,7 @@ import { cx } from "@/components/ui";
 import type { Project, RoleLevel } from "@/lib/types/models";
 import { canAdminister, canSeeAutomation, canManageProjects } from "@/lib/permissions";
 import { canSeeSection } from "@/lib/test-sections";
+import { canSeeFailurePoints } from "@/lib/failure-points";
 import AndroidAppButton from "@/components/AndroidAppButton";
 import { forgetPushOnThisDevice } from "@/lib/push-client";
 import { isSeparateArea, isTradecast, isWebTradecast, seesMain, seesTradecast, seesWebTradecast } from "@/lib/tradecast";
@@ -163,6 +164,8 @@ export default function Sidebar({
             {canSeeSection("crashlytics", { level, skills }) && <NavLink href="/crashlytics" label="Crashlytics" icon="bolt" />}
             {canSeeSection("automation", { level }) && <NavLink href="/automation-testing" label="Automation Testing" icon="robot" />}
             <NavLink href="/manual-testing" label="Manual Testing" icon="clipboard" />
+            {/* Kinetic MainServer failure-point register (2026-12-02, lib/failure-points.ts) */}
+            {canSeeFailurePoints(userPlatform) && <NavLink href="/failure-points" label="Failure points" icon="shield" />}
           </>
         )}
 

@@ -139,6 +139,24 @@ rewrite.
 - **Counts:** `bug_section_counts(sources)` (0081, SECURITY INVOKER, so bugs' RLS applies) returns one row per app and status instead of every bug, which also stays under the API's 1,000-row cap.
 - **Live (2026-11-26):** 0080 + 0081 applied in the SQL editor, deployed `0a0ac8ec`. Apply 0081 before deploying an older checkout: the two front pages count through `bug_section_counts`.
 
+### Failure points: Kinetic MainServer register (2026-12-02, no migration, decided with the user; NOT deployed yet)
+- **What:** the user asked to put the failure-point work (cats-infra `reference/failure-points.json`: 80 ways the CATS Kinetic MainServer, its release/deploy pipeline and the QA Console can fail, each with an ID like `FP-DP-H3`) into the portal "as a part of the bug tracking portal". `/failure-points` (sidebar → Testing → Failure points) lists them with search, area and severity filters, and a detail panel showing what happens, how it shows, recovery, recommended fix and source evidence.
+- **Filing:** "File as bug" (QA/admin) files into the **Kinetic MainServer** project (no platform; created from the page by QA/admin on first use). `automation_key` `fp:<id>|<version>|<house>`, so the same failure on the same version and house is one bug, and filing it again opens the existing bug. The version becomes a release of the project if it doesn't exist. The bug text is rendered on the server from the bundled catalog. Everything the browser sends is redacted (FIX logon tags 554/925, passwords, tokens, private IPs / IP:port; versions like 8.2.4.3 are kept). Mapping:
+  - severity: S1 → critical, S2 → major, S3 → minor, S4 → trivial;
+  - category → role category: devops / database / backend, only when that key exists;
+  - `source` is `manual`.
+- **Deploy incident import:** `Deploy-MainServer.ps1` v3 (kinetic-mainserver PR #6) writes `_deploy\incident-*.json` on a house when a step fails. The page reads it in the browser, shows the matching failure points (the script's own matches first), and opens each prefilled for filing. The house itself never contacts the portal.
+- **QA Console:** `GET/POST /api/automation/failure-points` (shared secret `AUTOMATION_INGEST_SECRET`, service role, no `created_by`) uses the same filing code (`lib/failure-points-server.ts::fileFailurePointBug`), so a bug filed from Umer's QA Console and one filed from the page dedupe together.
+- **Who sees it:** everyone with `user_platform()` null (`canSeeFailurePoints`), the same people who see a no-platform project. Android/iOS/Tradecast-only roles are redirected to the dashboard and don't get the link.
+- **Catalog:** `lib/failure-points/catalog.json` is a copy. After cats-infra changes, run `node scripts/sync-failure-points.mjs <cats-infra>/reference/failure-points.json`, then rebuild and deploy. The script validates IDs, severities, categories and symptom regexes, and drops `repos` (local paths).
+- **Tested (2026-12-02):**
+  - tsc and `next build` pass.
+  - 32 unit checks on `lib/failure-points.ts`: redaction, classification of the three real incident files from scratch deploy tests, dedupe key equal to the QA Console's, and rendering of all 80 entries.
+  - `next start` locally:
+    - the page and file-bug route redirect signed-out visitors to `/login`;
+    - the automation route answers 401 without or with a wrong secret, 400 for an unknown ID or a bad version, and 409 while the project doesn't exist (nothing written).
+  - **Not checked signed in or by eye** (no portal login on the build PC).
+
 ### Project developer + My Queue actions (2026-09-29, migration 0035; applied and deployed as `80ca7b9a-418c-41e9-9cba-8ed653c51efa`, rollback `npx wrangler rollback 00db2094-2ea6-4832-a887-f4fcfa5c5108`)
 - **"Project developer"** bar on the Bugs page (QA/admin pick one; others see the name). It calls `assign_project_developer(project, developer)`, a SECURITY INVOKER function that is QA/admin only. It:
   - sets `projects.assigned_developer_id`;
