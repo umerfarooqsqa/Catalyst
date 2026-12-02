@@ -166,6 +166,7 @@ export default function Sidebar({
             <NavLink href="/manual-testing" label="Manual Testing" icon="clipboard" />
             {/* Kinetic MainServer failure-point register (2026-12-02, lib/failure-points.ts) */}
             {canSeeFailurePoints(userPlatform) && <NavLink href="/failure-points" label="Failure points" icon="shield" />}
+            {canSeeFailurePoints(userPlatform) && <NavLink href="/house-health" label="House health" icon="signal" />}
           </>
         )}
 

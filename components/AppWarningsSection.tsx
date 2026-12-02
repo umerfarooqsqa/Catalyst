@@ -59,7 +59,9 @@ const WARNING_SOURCE: Record<string, string> = {
 };
 const sourceLabel = (s: string) =>
   WARNING_SOURCE[s] ??
-  (s.startsWith("monitor_stale") ? "Checks stopped" : s.startsWith("network_") ? "Network test" : "Monitor");
+  (s.startsWith("monitor_stale") ? "Checks stopped" : s.startsWith("network_") ? "Network test"
+    : s.startsWith("house:") ? (s.endsWith(":silent") ? "House not reporting" : s.endsWith(":deploy") ? "House deploy" : "House Monitor")
+    : "Monitor");
 
 const TONE: Record<WarningLevel, { card: string; tab: string; count: string }> = {
   critical: { card: "border-red-300 bg-red-50", tab: "border-red-500 text-red-700", count: "bg-red-600 text-white" },
@@ -67,6 +69,8 @@ const TONE: Record<WarningLevel, { card: string; tab: string; count: string }> =
   crashlytics: { card: "border-violet-300 bg-violet-50", tab: "border-violet-500 text-violet-700", count: "bg-violet-600 text-white" },
   rates: { card: "border-orange-300 bg-orange-50", tab: "border-orange-500 text-orange-700", count: "bg-orange-600 text-white" },
   live_bugs: { card: "border-rose-300 bg-rose-50", tab: "border-rose-500 text-rose-700", count: "bg-rose-600 text-white" },
+  houses: { card: "border-sky-300 bg-sky-50", tab: "border-sky-500 text-sky-700", count: "bg-sky-600 text-white" },
+  houses_other: { card: "border-cyan-200 bg-cyan-50", tab: "border-cyan-500 text-cyan-800", count: "bg-cyan-500 text-white" },
   not_critical: { card: "border-amber-300 bg-amber-50", tab: "border-amber-500 text-amber-800", count: "bg-amber-500 text-white" },
   negligible: { card: "border-grid-line bg-white", tab: "border-slate-500 text-slate-700", count: "bg-slate-400 text-white" },
 };
@@ -88,6 +92,9 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 function WarningCard({ w, app, open, onToggle }: { w: AppWarningItem; app: AppVersions | undefined; open: boolean; onToggle: () => void }) {
   const facts = warningFacts(w.data);
+  // House Monitor cards (0083): a Kinetic house, not an Android app
+  const house = w.source.startsWith("house:");
+  const fpSeverity = house ? String((w.data as Record<string, unknown> | null)?.fp_severity ?? "") : "";
   const posted = crashlyticsPosted(w.data);
   // a Critical card opens the bug it was filed as (0065); its fix link (Play Console, Gmail) stays
   const href = w.bug ? `/bugs/${w.bug.id}` : (w.action_url ?? `/projects/${w.project_id}`);
@@ -97,7 +104,8 @@ function WarningCard({ w, app, open, onToggle }: { w: AppWarningItem; app: AppVe
     <li id={`w-${w.id}`} className={cx("flex scroll-mt-20 flex-col rounded-md border p-3 shadow-card", TONE[w.level].card)}>
       <div className="flex flex-wrap items-center gap-1.5">
         <Badge tone="slate">{sourceLabel(w.source)}</Badge>
-        {app?.live?.version || app?.tested ? (
+        {house && fpSeverity ? <Badge tone={fpSeverity === "S1" ? "red" : fpSeverity === "S2" ? "amber" : "slate"}>{fpSeverity}</Badge> : null}
+        {!house && (app?.live?.version || app?.tested) ? (
           <Badge tone="blue">{app.live?.version ? `Live ${app.live.version}` : `Testing ${app.tested}`}</Badge>
         ) : null}
         {!w.active ? <Badge tone="green">Condition cleared</Badge> : null}
@@ -139,7 +147,7 @@ function WarningCard({ w, app, open, onToggle }: { w: AppWarningItem; app: AppVe
 
       {open ? (
         <div className="mt-3 space-y-3 rounded-md border border-grid-line bg-white/70 p-2.5 text-xs">
-          <section>
+          {house ? null : <section>
             <h4 className="mb-1 font-semibold text-slate-700">App versions</h4>
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
               <Row label="App">{app?.name ?? "?"}{app?.package ? <span className="text-slate-500"> · {app.package}</span> : null}</Row>
@@ -163,7 +171,7 @@ function WarningCard({ w, app, open, onToggle }: { w: AppWarningItem; app: AppVe
                 </Row>
               ) : null}
             </dl>
-          </section>
+          </section>}
           {facts.length > 0 ? (
             <section>
               <h4 className="mb-1 font-semibold text-slate-700">This warning</h4>
@@ -179,7 +187,7 @@ function WarningCard({ w, app, open, onToggle }: { w: AppWarningItem; app: AppVe
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
               <Row label="Level">
                 {LEVELS.find((l) => l.key === w.level)?.label}
-                {w.level === "live_bugs" ? "" : ` (${w.severity === "critical" ? "red" : "amber"} on Google's scale)`}
+                {w.level === "live_bugs" ? "" : house ? ` (${fpSeverity || "?"} on the failure-point scale)` : ` (${w.severity === "critical" ? "red" : "amber"} on Google's scale)`}
               </Row>
               <Row label="First seen"><LocalTime value={w.first_seen_at} /></Row>
               <Row label="Last seen"><LocalTime value={w.last_seen_at} /></Row>
@@ -215,6 +223,9 @@ function WarningCard({ w, app, open, onToggle }: { w: AppWarningItem; app: AppVe
     </li>
   );
 }
+
+/** The House Monitor's tabs (0083); every other level is an Android app's. */
+const HOUSE_LEVELS = new Set<WarningLevel>(["houses", "houses_other"]);
 
 /** Tabs whose cards are grouped by house (app). */
 const BY_HOUSE = new Set<WarningLevel>(["crashlytics", "rates"]);
@@ -281,8 +292,11 @@ export default function AppWarningsSection({
   apps,
   userId,
   emailPrefs,
+  scope = "apps",
 }: {
   items: AppWarningItem[];
+  /** which tabs: the Android apps' (App health), the Kinetic houses' (House Monitor, 0083), or both */
+  scope?: "apps" | "houses" | "all";
   apps: Record<string, AppVersions>;
   userId: string;
   /** this person's switches; a tab without a row keeps its default (LEVELS emailDefault) */
@@ -291,8 +305,9 @@ export default function AppWarningsSection({
   const [emailOn, setEmailOn] = useState<Record<WarningLevel, boolean>>(
     () => Object.fromEntries(LEVELS.map((l) => [l.key, emailPrefs[l.key] ?? l.emailDefault])) as Record<WarningLevel, boolean>,
   );
+  const tabs = LEVELS.filter((l) => scope === "all" || (scope === "houses") === HOUSE_LEVELS.has(l.key));
   const counts = Object.fromEntries(LEVELS.map((l) => [l.key, items.filter((w) => w.level === l.key).length])) as Record<WarningLevel, number>;
-  const [level, setLevel] = useState<WarningLevel>(() => LEVELS.find((l) => counts[l.key] > 0)?.key ?? "critical");
+  const [level, setLevel] = useState<WarningLevel>(() => tabs.find((l) => counts[l.key] > 0)?.key ?? tabs[0]?.key ?? "critical");
   const [open, setOpen] = useState<Set<string>>(new Set());
 
   useEffect(() => {
@@ -332,11 +347,13 @@ export default function AppWarningsSection({
   return (
     <section className="mb-8">
       <h2 className="mb-2 text-sm font-semibold text-slate-700">
-        App warnings ({items.length})
-        <span className="ml-1 font-normal text-slate-500">· found on Google Play, for App health</span>
+        {scope === "houses" ? "House warnings" : "App warnings"} ({items.length})
+        <span className="ml-1 font-normal text-slate-500">
+          {scope === "houses" ? "· found by the House Monitor on Kinetic houses" : scope === "all" ? "· Google Play apps and Kinetic houses" : "· found on Google Play, for App health"}
+        </span>
       </h2>
       <div role="tablist" className="mb-2 flex flex-wrap gap-1 border-b border-grid-line">
-        {LEVELS.map((l) => (
+        {tabs.map((l) => (
           <button
             key={l.key}
             role="tab"

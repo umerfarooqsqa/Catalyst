@@ -26,7 +26,7 @@
  */
 import { androidName } from "@/lib/monitor/rules";
 
-export type WarningLevel = "critical" | "new_crashes" | "crashlytics" | "rates" | "live_bugs" | "not_critical" | "negligible";
+export type WarningLevel = "critical" | "new_crashes" | "crashlytics" | "rates" | "live_bugs" | "houses" | "houses_other" | "not_critical" | "negligible";
 
 /** emailDefault: emailed (and belled) until the person switches it (0063 app_warning_emails_on). */
 export const LEVELS: { key: WarningLevel; label: string; hint: string; emailDefault: boolean }[] = [
@@ -35,6 +35,8 @@ export const LEVELS: { key: WarningLevel; label: string; hint: string; emailDefa
   { key: "crashlytics", label: "Firebase Crashlytics", hint: "A crash or ANR from Firebase Crashlytics first seen in the version QA is testing (any user) or in the live version (enough users), or one that came back. Non-fatal errors are under Not critical.", emailDefault: true },
   { key: "rates", label: "Crash & ANR rates", hint: "Crash or ANR rate over Google's limit, overall or on a phone model (Android vitals, last 28 days).", emailDefault: true },
   { key: "live_bugs", label: "Critical bugs on live", hint: "Critical bugs logged in catalyst that are still open on the version users have now.", emailDefault: true },
+  { key: "houses", label: "Houses", hint: "Kinetic MainServer on a client house: an S1 or S2 failure point the House Monitor sees now (FIX down, DB link lost, firewall changed, house not reporting). S1 also files a bug (0083).", emailDefault: true },
+  { key: "houses_other", label: "Houses (minor)", hint: "S3 and S4 failure points on a house: worth a look, not urgent.", emailDefault: false },
   { key: "not_critical", label: "Not critical", hint: "Getting close, or worth a look.", emailDefault: false },
   { key: "negligible", label: "Negligible", hint: "Already cleared, or a note about the checker itself.", emailDefault: false },
 ];
@@ -57,6 +59,8 @@ const CHECKER_KINDS = new Set(["release_name", "reporting_api_disabled"]);
 
 export function warningLevel(w: { severity: string; active: boolean; source: string; kind: string }): WarningLevel {
   if (!w.active) return "negligible";
+  // House Monitor cards (0083): source house:<id>, house:<id>:silent, house:<id>:deploy
+  if (w.source.startsWith("house:")) return w.kind === "house_s1" || w.kind === "house_s2" ? "houses" : "houses_other";
   // monitor_play / monitor_vitals: the checker's own problems; monitor_stale_*: the app isn't watched any more
   if (w.source.startsWith("monitor") && !w.source.startsWith("monitor_stale")) return "negligible";
   if (CHECKER_KINDS.has(w.kind)) return "negligible";
@@ -70,6 +74,13 @@ export function warningLevel(w: { severity: string; active: boolean; source: str
 
 /** Labels for the facts a warning stores in app_warnings.data (lib/monitor/rules.ts, run.ts). */
 const DATA_LABELS: Record<string, string> = {
+  fp_id: "Failure point",
+  fp_severity: "Failure-point severity",
+  house: "House",
+  host: "Host",
+  signals: "Readings",
+  last_seen: "Last push",
+  incident: "Incident file",
   version: "Version",
   play_version: "Version on Play",
   play_code: "Build (version code)",
@@ -97,7 +108,7 @@ const DATA_LABELS: Record<string, string> = {
 };
 
 /** Facts that are timestamps: the card shows them in the viewer's time zone (LocalTime). */
-const TIME_KEYS = new Set(["crashlytics_first_seen", "crashlytics_last_seen"]);
+const TIME_KEYS = new Set(["crashlytics_first_seen", "crashlytics_last_seen", "last_seen"]);
 
 /** When Crashlytics first recorded the issue (data.crashlytics_first_seen), or null. */
 export function crashlyticsPosted(data: unknown): string | null {
@@ -113,6 +124,7 @@ export function warningFacts(data: unknown): { label: string; value: string; tim
   const rows: { label: string; value: string; time?: boolean }[] = [];
   for (const [k, v] of Object.entries(data as Record<string, unknown>)) {
     if (v === null || v === undefined || v === "") continue;
+    if (k === "house_id") continue; // House Monitor cards link to the house instead
     // a mail's sender is stored as "from", which elsewhere means a deadline date
     const key = k === "from" && typeof v === "string" && v.includes("@") ? "from_address" : k;
     let value: string;

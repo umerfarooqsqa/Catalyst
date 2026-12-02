@@ -33,6 +33,7 @@ export default function FailurePoints({
   filed,
   canFile,
   canCreateProject,
+  live = {},
 }: {
   catalog: FpCatalog;
   project: { id: string; name: string } | null;
@@ -40,6 +41,8 @@ export default function FailurePoints({
   filed: Filed[];
   canFile: boolean;
   canCreateProject: boolean;
+  /** House Monitor (0083): failure point id -> houses where it is open and still true now */
+  live?: Record<string, number>;
 }) {
   const [q, setQ] = useState("");
   const [area, setArea] = useState("");
@@ -165,6 +168,11 @@ export default function FailurePoints({
                           {AREA_LABEL[e.area] ?? e.area} · {e.category}
                         </span>
                       </span>
+                      {live[e.id] ? (
+                        <Badge tone="red" className="shrink-0">
+                          Live on {live[e.id]} house{live[e.id] > 1 ? "s" : ""}
+                        </Badge>
+                      ) : null}
                       {f.length > 0 && <Badge tone={openBugs ? "amber" : "green"}>{openBugs ? `${openBugs} open bug${openBugs > 1 ? "s" : ""}` : "filed"}</Badge>}
                     </button>
                   </li>

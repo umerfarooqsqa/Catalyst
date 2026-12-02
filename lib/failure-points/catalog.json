@@ -4,7 +4,8 @@
  "versions": {
   "mainserver": "kinetic-mainserver origin/master 9f09edc (2026-11-28, PRs #1-#4 merged), MainServer 8.2.4.2",
   "deployScript": "ops/Deploy-MainServer.ps1 v2 (unchanged by the 2026-11-28 merges to master)",
-  "qaConsole": "qa-console as built 2026-11-27"
+  "qaConsole": "qa-console as built 2026-11-27",
+  "houseMonitor": "House Monitor agent v1 (kinetic-mainserver ops/monitor, 2026-12-02)"
  },
  "severities": {
   "S1": "Trading stops, or orders are lost or unrecorded without anyone seeing it",
@@ -74,6 +75,23 @@
      "line": 1088,
      "contains": "SUSBranchServerMsg"
     }
+   ],
+   "monitor": [
+    {
+     "signal": "fix.connected",
+     "op": "eq",
+     "value": false,
+     "forSamples": 2,
+     "marketHours": "only"
+    },
+    {
+     "signal": "fix.connected",
+     "op": "eq",
+     "value": false,
+     "forSamples": 2,
+     "marketHours": "outside",
+     "severity": "S3"
+    }
    ]
   },
   {
@@ -122,6 +140,19 @@
      "line": 3204,
      "contains": "terminated abnormally"
     }
+   ],
+   "monitor": [
+    {
+     "signal": "fix.disconnects",
+     "op": "gte",
+     "value": 15,
+     "severity": "S2"
+    },
+    {
+     "signal": "fix.disconnects",
+     "op": "gte",
+     "value": 20
+    }
    ]
   },
   {
@@ -164,6 +195,17 @@
      "line": 1113,
      "contains": "catch (Exception ex)"
     }
+   ],
+   "monitor": [
+    {
+     "signal": "log",
+     "patterns": [
+      "Exception here:::::"
+     ],
+     "op": "gte",
+     "value": 1,
+     "holdMinutes": 120
+    }
    ]
   },
   {
@@ -200,6 +242,20 @@
      "file": "components/mainserver.md",
      "line": 151,
      "contains": "sequence jump"
+    }
+   ],
+   "monitor": [
+    {
+     "signal": "fix.sender_seq_drop",
+     "op": "eq",
+     "value": true,
+     "holdMinutes": 120
+    },
+    {
+     "signal": "fix.sender_seq_jump",
+     "op": "gte",
+     "value": 2000,
+     "holdMinutes": 120
     }
    ]
   },
@@ -246,7 +302,8 @@
      "line": 278,
      "contains": "ReportIndex.fgw"
     }
-   ]
+   ],
+   "monitorNote": "Not monitored: needs a restart from a different folder to show; checked at deploy time."
   },
   {
    "id": "FP-MS-06",
@@ -309,6 +366,24 @@
      "line": 1191,
      "contains": "Waiting for DBService to Connect"
     }
+   ],
+   "monitor": [
+    {
+     "signal": "db.link",
+     "op": "eq",
+     "value": false,
+     "forSamples": 4
+    },
+    {
+     "signal": "log",
+     "patterns": [
+      "Disconnected with DB server",
+      "Waiting for DBService"
+     ],
+     "op": "gte",
+     "value": 1,
+     "holdMinutes": 30
+    }
    ]
   },
   {
@@ -355,6 +430,19 @@
      "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
      "line": 261,
      "contains": "HEARTBEAT"
+    }
+   ],
+   "monitor": [
+    {
+     "signal": "msmq.outgoing_rising",
+     "op": "gte",
+     "value": 10
+    },
+    {
+     "signal": "probe.msmq",
+     "op": "eq",
+     "value": "blocked",
+     "forSamples": 2
     }
    ]
   },
@@ -407,7 +495,8 @@
      "line": 61,
      "contains": "\"IsQueueDelete\", \"True\""
     }
-   ]
+   ],
+   "monitorNote": "Not monitored directly: the unexpected shutdown before it is (FP-MS-14)."
   },
   {
    "id": "FP-MS-09",
@@ -455,6 +544,17 @@
      "file": "Catalyst.CATS.MainServer/classes/MainServerImpl.cs",
      "line": 119,
      "contains": "new DataTable()"
+    }
+   ],
+   "monitor": [
+    {
+     "signal": "log",
+     "patterns": [
+      "exception Occured in beforeSendToMain"
+     ],
+     "op": "gte",
+     "value": 1,
+     "holdMinutes": 60
     }
    ]
   },
@@ -510,6 +610,23 @@
      "line": 86,
      "contains": "return this.Connect()"
     }
+   ],
+   "monitor": [
+    {
+     "signal": "ports.missing",
+     "op": "gte",
+     "value": 1,
+     "forSamples": 2
+    },
+    {
+     "signal": "log",
+     "patterns": [
+      "Only one usage of each socket address"
+     ],
+     "op": "gte",
+     "value": 1,
+     "holdMinutes": 60
+    }
    ]
   },
   {
@@ -536,6 +653,14 @@
      "file": "Catalyst.CATS.MainServer/forms/MainServer.cs",
      "line": 1746,
      "contains": "while (true)"
+    }
+   ],
+   "monitor": [
+    {
+     "signal": "events.msmq_restart",
+     "op": "gte",
+     "value": 1,
+     "holdMinutes": 60
     }
    ]
   },
@@ -578,6 +703,19 @@
      "file": "Catalyst.CATS.MainServer/classes/Rearchitecture/MetricsHttpServer.cs",
      "line": 81,
      "contains": "netsh http add urlacl"
+    }
+   ],
+   "monitor": [
+    {
+     "signal": "metrics.state",
+     "op": "eq",
+     "value": "no_answer",
+     "forSamples": 2
+    },
+    {
+     "signal": "metrics.state",
+     "op": "eq",
+     "value": "off"
     }
    ]
   },
@@ -627,6 +765,22 @@
      "line": 446,
      "contains": "Error in Service Config"
     }
+   ],
+   "monitor": [
+    {
+     "signal": "process.owner_ok",
+     "op": "eq",
+     "value": false
+    },
+    {
+     "signal": "log",
+     "patterns": [
+      "Error in Service Config"
+     ],
+     "op": "gte",
+     "value": 1,
+     "holdMinutes": 60
+    }
    ]
   },
   {
@@ -675,6 +829,40 @@
      "line": 56,
      "contains": "CurrentDomain_UnhandledException"
     }
+   ],
+   "monitor": [
+    {
+     "signal": "process.running",
+     "op": "eq",
+     "value": false,
+     "forSamples": 2,
+     "marketHours": "only"
+    },
+    {
+     "signal": "process.running",
+     "op": "eq",
+     "value": false,
+     "forSamples": 2,
+     "marketHours": "outside",
+     "severity": "S3"
+    },
+    {
+     "signal": "events.unexpected_shutdown",
+     "op": "gte",
+     "value": 1,
+     "severity": "S2",
+     "holdMinutes": 240
+    },
+    {
+     "signal": "log",
+     "patterns": [
+      "UnhandledException"
+     ],
+     "op": "gte",
+     "value": 1,
+     "severity": "S2",
+     "holdMinutes": 120
+    }
    ]
   },
   {
@@ -718,6 +906,23 @@
      "line": 737,
      "contains": "LogDropped"
     }
+   ],
+   "monitor": [
+    {
+     "signal": "disk.min_free_pct",
+     "op": "lte",
+     "value": 10
+    },
+    {
+     "signal": "log",
+     "patterns": [
+      "Unable To Load Report Index",
+      "not enough space on the disk"
+     ],
+     "op": "gte",
+     "value": 1,
+     "holdMinutes": 60
+    }
    ]
   },
   {
@@ -759,6 +964,21 @@
      "line": 95,
      "contains": "W32Time service not running"
     }
+   ],
+   "monitor": [
+    {
+     "signal": "clock.offset_ms",
+     "op": "gte",
+     "value": 2000,
+     "forSamples": 2
+    },
+    {
+     "signal": "clock.unsynced",
+     "op": "eq",
+     "value": true,
+     "forSamples": 10,
+     "severity": "S3"
+    }
    ]
   },
   {
@@ -785,7 +1005,8 @@
      "line": 164,
      "contains": "Ping"
     }
-   ]
+   ],
+   "monitorNote": "Not monitored: cosmetic (S4)."
   },
   {
    "id": "FP-MS-18",
@@ -820,6 +1041,158 @@
      "file": "decisions/2026-09-24-mainserver-6004-loses-orders-silently.md",
      "line": 65,
      "contains": "KSEVpn"
+    }
+   ],
+   "monitor": [
+    {
+     "signal": "log",
+     "patterns": [
+      "KSEVpn",
+      "vpnclient"
+     ],
+     "op": "gte",
+     "value": 1,
+     "holdMinutes": 60
+    }
+   ]
+  },
+  {
+   "area": "mainserver",
+   "attach": [],
+   "symptoms": [],
+   "id": "FP-MS-19",
+   "severity": "S2",
+   "category": "network-firewall",
+   "title": "House not reporting to the portal (internet down, outbound 443 blocked, PC off or user logged off)",
+   "trigger": "The House Monitor agent has not pushed for 6 minutes.",
+   "behaviour": "Trading does not need the internet, so a silent house may still be trading. The agent keeps sampling and buffers up to 7 days; when the link returns the portal fills in the gap, including whether FIX stayed up and whether the PC rebooted (boot time).",
+   "detection": "Portal: House health shows \"silent since\"; the agent outbox grows on the house.",
+   "impact": "No live view of that house until it reconnects. If FIX was down at the last push during market hours, treat as FP-MS-01 until proven otherwise.",
+   "recovery": "Ask the house to check internet / the firewall rule for outbound HTTPS to the portal; check the PC is on and the MainServer user is logged on (the agent runs in that session).",
+   "fix": "Allow outbound 443 to the portal on every house (runbook add-a-house-to-monitoring).",
+   "verified": "Design of the House Monitor (2026-12-02). Silence is measured by the portal, not on the house.",
+   "monitor": [
+    {
+     "signal": "house.silent_minutes",
+     "op": "gte",
+     "value": 6
+    }
+   ],
+   "monitorNote": "Raised by the portal sweep (house_monitor_sweep), S1 during market hours when the last push showed FIX down.",
+   "evidence": [
+    {
+     "repo": "catsinfra",
+     "file": "TRADEOPS-AGENT-PROMPT.md",
+     "line": 272,
+     "contains": "Buffer locally"
+    }
+   ]
+  },
+  {
+   "area": "mainserver",
+   "attach": [],
+   "symptoms": [],
+   "id": "FP-MS-20",
+   "severity": "S2",
+   "category": "network-firewall",
+   "title": "Windows Firewall changed, or now blocking a MainServer link",
+   "trigger": "A firewall profile was switched on/off, its default action changed, a rule touching MainServer or its ports changed, or a link the agent could reach before (FIX host, DB box 4072, MSMQ 1801) is now refused or timing out.",
+   "behaviour": "A new block shows first as a refused or timed-out probe, then as the failure point it causes: FIX down (FP-MS-01), DB ack down (FP-MS-06), MSMQ silent (FP-MS-07) or branches unable to connect (FP-MS-10).",
+   "detection": "House Monitor: firewall.changed, firewall.blocking, probe.* = blocked.",
+   "impact": "Depends on the link blocked; for FIX, DB 4072 or MSMQ 1801 it stops or silently degrades trading.",
+   "recovery": "Find what changed (Windows Firewall with Advanced Security, the house IT team, Windows Update, antivirus suites that manage the firewall) and restore the rule.",
+   "fix": "Keep a documented firewall baseline per house; the agent compares against the previous sample.",
+   "verified": "Design of the House Monitor (2026-12-02). Firewall event-log reading may need admin rights: NOT VERIFIED.",
+   "monitor": [
+    {
+     "signal": "firewall.changed",
+     "op": "eq",
+     "value": true,
+     "holdMinutes": 240,
+     "severity": "S3"
+    },
+    {
+     "signal": "firewall.blocking",
+     "op": "gte",
+     "value": 1,
+     "forSamples": 2
+    },
+    {
+     "signal": "probe.fix",
+     "op": "eq",
+     "value": "blocked",
+     "forSamples": 2
+    },
+    {
+     "signal": "probe.db",
+     "op": "eq",
+     "value": "blocked",
+     "forSamples": 2
+    }
+   ],
+   "evidence": [
+    {
+     "repo": "catsinfra",
+     "file": "reference/FAILURE-POINTS.md",
+     "line": 44,
+     "contains": "|"
+    }
+   ]
+  },
+  {
+   "area": "mainserver",
+   "attach": [],
+   "symptoms": [],
+   "id": "FP-MS-21",
+   "severity": "S1",
+   "category": "windows-host",
+   "title": "MainServer stuck on a dialog",
+   "trigger": "A fatal error during start-up or a terminated FIX session (after FP-MS-02) puts up a modal message box.",
+   "behaviour": "The process exists, uses no CPU and does nothing until someone clicks the dialog over RDP. \"Process is running\" checks report it healthy.",
+   "detection": "House Monitor: process.modal = true for 2 minutes.",
+   "impact": "No trading on that house while the dialog is up.",
+   "recovery": "RDP to the house, read the dialog (screenshot it for the bug), then follow the matching failure point.",
+   "fix": "Replace start-up and session-end message boxes with logged errors plus a tray notification.",
+   "verified": "From TRADEOPS-AGENT-PROMPT.md and MainServer.cs (the \"terminated abnormally\" modal after 25 logouts).",
+   "monitor": [
+    {
+     "signal": "process.modal",
+     "op": "eq",
+     "value": true,
+     "forSamples": 4
+    }
+   ],
+   "evidence": [
+    {
+     "repo": "catsinfra",
+     "file": "TRADEOPS-AGENT-PROMPT.md",
+     "line": 101,
+     "contains": "modal message box"
+    }
+   ]
+  },
+  {
+   "area": "mainserver",
+   "attach": [],
+   "symptoms": [],
+   "id": "FP-MS-22",
+   "severity": "S1",
+   "category": "fix-session",
+   "title": "Writing the Windows event on FIX disconnect can throw and skip SUS",
+   "trigger": "MainServer runs without admin rights and the \"Main Server\" event source does not exist yet.",
+   "behaviour": "WriteEvent() runs before the SUS broadcast inside the same try; if EventLog.SourceExists throws, the catch skips SUS, the logout counter and the disconnect handling (same outcome as FP-MS-03).",
+   "detection": "A \"Session DisConnected\" log line with no Application event 1234 at the same time.",
+   "impact": "Branches keep sending orders while FIX is down.",
+   "recovery": "Create the event source once as an administrator (New-EventLog -LogName Application -Source \"Main Server\").",
+   "fix": "Move WriteEvent after the SUS broadcast, in its own try/catch.",
+   "verified": "NOT VERIFIED: found by reading QuikFixGatewayConnect.cs on 2026-12-02; not reproduced.",
+   "monitorNote": "Not monitored yet: needs the event 1234 count matched against disconnect lines.",
+   "evidence": [
+    {
+     "repo": "mainserver",
+     "file": "Catalyst.CATS.MainServer/classes/QuikFixGatewayConnect.cs",
+     "line": 1088,
+     "contains": "SUSBranchServerMsg"
     }
    ]
   },
@@ -2793,5 +3166,33 @@
     }
    ]
   }
- ]
+ ],
+ "monitorSignals": {
+  "process.running": "bool: Catalyst.CATS.MainServer.exe is running from the install folder",
+  "process.responding": "bool: the main window answers (Win32 not hung); null when not running",
+  "process.modal": "bool: a dialog owned by MainServer is open (e.g. \"Main Server!\"); null when not running",
+  "process.owner_ok": "bool: the process runs as the expected Windows user from monitor.config.json",
+  "process.restarted": "bool: the process start time changed since the previous sample",
+  "metrics.state": "text: ok | off (MetricsHttpEnabled not true) | no_answer | no_process",
+  "fix.connected": "bool: /api/metrics fix.connected",
+  "fix.disconnects": "int: \"Session DisConnected\" lines in ErrorLogs since the process started (25 stops FIX for good)",
+  "fix.sender_seq_drop": "bool: fix.senderSeqNum went down without a restart",
+  "fix.sender_seq_jump": "int: rise of fix.senderSeqNum since the previous sample",
+  "branches.connected": "int: /api/metrics branches.connectedCount",
+  "db.link": "bool: MainServer has an established TCP connection to remote port 4072 (DB service)",
+  "msmq.outgoing_depth": "int: total depth of outgoing MSMQ queues (names never sent)",
+  "msmq.outgoing_rising": "int: consecutive samples in which outgoing MSMQ depth rose",
+  "ports.missing": "int: of 4071/4080/4081, how many are not listening by the MainServer process; null when not running",
+  "probe.fix": "text: ok | blocked | unknown: TCP connect to the FIX host:port from HKCU (address never sent)",
+  "probe.db": "text: ok | blocked | unknown: TCP connect to the DB box on 4072",
+  "probe.msmq": "text: ok | blocked | unknown: TCP connect to the DB box on 1801",
+  "firewall.changed": "bool: the Windows Firewall profiles or the rules touching MainServer changed since the previous sample",
+  "firewall.blocking": "int: probes that were ok earlier and are now refused or timing out",
+  "disk.min_free_pct": "number: lowest free-space percentage of the fixed drives",
+  "clock.offset_ms": "number: absolute offset from the portal clock, measured on the last push",
+  "clock.unsynced": "bool: w32tm reports no successful time sync",
+  "events.unexpected_shutdown": "int: System events 41 / 6008 since the previous sample",
+  "events.msmq_restart": "int: System event 7036 for the Message Queuing service since the previous sample",
+  "house.silent_minutes": "number: computed by the portal, minutes since the last push"
+ }
 }

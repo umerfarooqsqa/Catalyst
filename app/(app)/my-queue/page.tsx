@@ -3,7 +3,7 @@ import VersionChip from "@/components/VersionChip";
 import AreaChip from "@/components/AreaChip";
 import LocalTime from "@/components/LocalTime";
 import type { ReactNode } from "react";
-import { requireProfile } from "@/lib/auth";
+import { getUserPlatform, requireProfile } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { PageHeader, Badge, EmptyState, cx } from "@/components/ui";
 import { SEVERITY_LABELS } from "@/lib/severity";
@@ -194,8 +194,11 @@ export default async function MyQueuePage() {
   // and each card opens to the app's versions on Play. A card stays until someone closes it, and
   // comes back if its condition is still true at the next check.
   const appHealth = (profile.skills ?? []).includes("app_health");
-  const { items: appWarnings, apps: warnApps, emailPrefs } = appHealth
-    ? await loadWarningCards(supabase, { userId })
+  // House Monitor (0083): QA and admins not bound to a platform get the Kinetic houses' cards
+  // (S1/S2 ring them); App health members who aren't QA/admin get only the app cards.
+  const houseWatch = (level === "admin" || level === "manager") && (await getUserPlatform()) === null;
+  const { items: appWarnings, apps: warnApps, emailPrefs } = appHealth || houseWatch
+    ? await loadWarningCards(supabase, { userId, houses: appHealth && houseWatch ? undefined : houseWatch ? "only" : "exclude" })
     : { items: [] as AppWarningItem[], apps: {} as Record<string, AppVersions>, emailPrefs: {} };
   const markedFixed = new Map<string, { by: string | null; at: string }>();
   if (fixedBugs?.length) {
@@ -231,7 +234,7 @@ export default async function MyQueuePage() {
         }
       />
 
-      {appWarnings.length > 0 ? <AppWarningsSection items={appWarnings} apps={warnApps} userId={userId} emailPrefs={emailPrefs} /> : null}
+      {appWarnings.length > 0 ? <AppWarningsSection items={appWarnings} apps={warnApps} userId={userId} emailPrefs={emailPrefs} scope={appHealth && houseWatch ? "all" : houseWatch ? "houses" : "apps"} /> : null}
 
       {admin ? (
         <>

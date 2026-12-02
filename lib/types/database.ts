@@ -682,6 +682,261 @@ export type Database = {
           },
         ]
       }
+      fp_catalog: {
+        Row: {
+          id: string
+          area: string
+          severity: string
+          category: string
+          title: string
+          recovery: string | null
+          fix: string | null
+          bug_area: string | null
+        }
+        Insert: {
+          id: string
+          area: string
+          severity: string
+          category: string
+          title: string
+          recovery?: string | null
+          fix?: string | null
+          bug_area?: string | null
+        }
+        Update: {
+          id?: string
+          area?: string
+          severity?: string
+          category?: string
+          title?: string
+          recovery?: string | null
+          fix?: string | null
+          bug_area?: string | null
+        }
+        Relationships: []
+      }
+      house_rules: {
+        Row: {
+          rule_key: string
+          fp_id: string
+          severity: string | null
+          signal: string
+          op: string
+          value: Json
+          for_samples: number
+          market_hours: string
+          hold_minutes: number | null
+          patterns: string[] | null
+        }
+        Insert: {
+          rule_key: string
+          fp_id: string
+          severity?: string | null
+          signal: string
+          op: string
+          value: Json
+          for_samples?: number
+          market_hours?: string
+          hold_minutes?: number | null
+          patterns?: string[] | null
+        }
+        Update: {
+          rule_key?: string
+          fp_id?: string
+          severity?: string | null
+          signal?: string
+          op?: string
+          value?: Json
+          for_samples?: number
+          market_hours?: string
+          hold_minutes?: number | null
+          patterns?: string[] | null
+        }
+        Relationships: []
+      }
+      house_monitor_config: {
+        Row: {
+          id: boolean
+          enabled: boolean
+          silent_minutes: number
+          market_tz: string
+          market_days: number[]
+          market_open: string
+          market_close: string
+          rules_version: string | null
+        }
+        Insert: {
+          id?: boolean
+          enabled?: boolean
+          silent_minutes?: number
+          market_tz?: string
+          market_days?: number[]
+          market_open?: string
+          market_close?: string
+          rules_version?: string | null
+        }
+        Update: {
+          id?: boolean
+          enabled?: boolean
+          silent_minutes?: number
+          market_tz?: string
+          market_days?: number[]
+          market_open?: string
+          market_close?: string
+          rules_version?: string | null
+        }
+        Relationships: []
+      }
+      houses: {
+        Row: {
+          id: string
+          name: string
+          project_id: string
+          key_hash: string
+          key_prefix: string
+          expected_user: string | null
+          created_by: string | null
+          created_at: string
+          revoked_at: string | null
+          last_seen_at: string | null
+          last_sample_at: string | null
+          last_state: Json
+          rule_state: Json
+          agent_version: string | null
+          mainserver_version: string | null
+          host: string | null
+          clock_offset_ms: number | null
+          dropped_samples: number
+          silent_since: string | null
+        }
+        Insert: {
+          id?: string
+          name: string
+          project_id: string
+          key_hash: string
+          key_prefix: string
+          expected_user?: string | null
+          created_by?: string | null
+          created_at?: string
+          revoked_at?: string | null
+          last_seen_at?: string | null
+          last_sample_at?: string | null
+          last_state?: Json
+          rule_state?: Json
+          agent_version?: string | null
+          mainserver_version?: string | null
+          host?: string | null
+          clock_offset_ms?: number | null
+          dropped_samples?: number
+          silent_since?: string | null
+        }
+        Update: {
+          id?: string
+          name?: string
+          project_id?: string
+          key_hash?: string
+          key_prefix?: string
+          expected_user?: string | null
+          created_by?: string | null
+          created_at?: string
+          revoked_at?: string | null
+          last_seen_at?: string | null
+          last_sample_at?: string | null
+          last_state?: Json
+          rule_state?: Json
+          agent_version?: string | null
+          mainserver_version?: string | null
+          host?: string | null
+          clock_offset_ms?: number | null
+          dropped_samples?: number
+          silent_since?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "houses_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      house_samples: {
+        Row: {
+          house_id: string
+          taken_at: string
+          received_at: string
+          signals: Json
+        }
+        Insert: {
+          house_id: string
+          taken_at: string
+          received_at?: string
+          signals: Json
+        }
+        Update: {
+          house_id?: string
+          taken_at?: string
+          received_at?: string
+          signals?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "house_samples_house_id_fkey"
+            columns: ["house_id"]
+            isOneToOne: false
+            referencedRelation: "houses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      house_history: {
+        Row: {
+          house_id: string
+          hour: string
+          samples: number
+          running_pct: number | null
+          fix_up_pct: number | null
+          db_link_pct: number | null
+          branches_min: number | null
+          branches_avg: number | null
+          disk_min_pct: number | null
+          offset_max_ms: number | null
+        }
+        Insert: {
+          house_id: string
+          hour: string
+          samples: number
+          running_pct?: number | null
+          fix_up_pct?: number | null
+          db_link_pct?: number | null
+          branches_min?: number | null
+          branches_avg?: number | null
+          disk_min_pct?: number | null
+          offset_max_ms?: number | null
+        }
+        Update: {
+          house_id?: string
+          hour?: string
+          samples?: number
+          running_pct?: number | null
+          fix_up_pct?: number | null
+          db_link_pct?: number | null
+          branches_min?: number | null
+          branches_avg?: number | null
+          disk_min_pct?: number | null
+          offset_max_ms?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "house_history_house_id_fkey"
+            columns: ["house_id"]
+            isOneToOne: false
+            referencedRelation: "houses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       notifications: {
         Row: {
           related_warning_id: string | null
@@ -2404,6 +2659,16 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      house_ingest: { Args: { p_key_hash: string; p_samples: Json; p_meta?: Json }; Returns: Json }
+      house_create: { Args: { p_name: string; p_expected_user: string | null; p_key_hash: string; p_key_prefix: string }; Returns: string }
+      house_rekey: { Args: { p_id: string; p_key_hash: string; p_key_prefix: string }; Returns: undefined }
+      house_revoke: { Args: { p_id: string }; Returns: undefined }
+      house_monitor_sweep: { Args: Record<string, never>; Returns: Json }
+      fp_catalog_load: { Args: { p: Json }; Returns: Json }
+      house_timeline: {
+        Args: { p_house: string; p_hours?: number; p_bucket_minutes?: number }
+        Returns: { bucket: string; samples: number; running: number | null; fix_up: number | null; db_link: number | null; branches: number | null; disk: number | null; offset_ms: number | null }[]
+      }
       bug_section_counts: {
         Args: { p_sources: string[] }
         Returns: {

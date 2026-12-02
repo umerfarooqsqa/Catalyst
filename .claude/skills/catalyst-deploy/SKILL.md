@@ -95,6 +95,28 @@ Live at `https://catalyst.umerfarooqsqa.workers.dev` (worker `catalyst`). Deploy
       - the automation route 34, 34, then 10 ms. It loads the bundled 100 KB catalog, so it is over the free 10 ms limit on a fresh isolate. The outcome was "ok".
       - The signed-in page wasn't measured (no login on the build PC).
     - Rollback: `npx wrangler rollback 0a0ac8ec-b6db-4d9f-8a31-ea1f5fc28110`. 0082 stays.
+  - Deployed 2026-12-02 as `da76d3d0-539e-472e-b43c-2b02c5c5ff12`. The user ran the build and deploy from the prompt; the auto-mode check had refused it to Claude.
+    - **What it ships:** the **House Monitor**, uncommitted on `play-version-cards` at deploy time:
+      - `/house-health` and `/house-health/[houseId]`;
+      - `POST /api/automation/house` and `GET /api/automation/house/rules`;
+      - house cards in My Queue for QA/admin;
+      - "Live on N houses" on Failure points.
+    - **Migration 0083 and `supabase/seed/fp_catalog_load.sql` first:** applied together in one transaction in the SQL editor through Chrome. Supabase's destructive-operation warning was confirmed (policy and constraint re-creates, the loader's delete/update). Read back:
+      - 84 `fp_catalog` rows, 34 `house_rules`, rules version 2026-12-02;
+      - the `catalyst-house-monitor` cron job; `house_monitor_sweep()` returns `{"silent":0,"enabled":true}`;
+      - `authenticated` can't read `houses.key_hash` or run `house_ingest`, and `service_role` can;
+      - categories `houses` / `crashlytics` as expected.
+    - **Checked live:**
+      - `/api/health` answers 200;
+      - `/house-health` and `/failure-points` redirect to the login when signed out;
+      - the push route answers 401 with no key and `unknown_key` (401) for a well-formed fake key, which reached `house_ingest` and stored nothing;
+      - the rules route answers 401.
+    - **CPU (`wrangler tail`):**
+      - a fresh isolate 109 ms;
+      - warm pushes with a key (sha256 and one rpc) 11, 6 and 7 ms; without a key 2–5 ms; the rules route 6–8 ms.
+      - **At the free plan's 10 ms edge.** A real push carries 1–2 samples; a 50-sample backlog after an outage parses about 75 KB and isn't measured yet. Watch it in the QA-box pilot.
+    - Not checked signed in.
+    - Rollback: `npx wrangler rollback 5daff6af-2d17-45fa-b9d6-1067a0d259f6`. 0083 stays; the old build ignores it. To stop the sweep, set `house_monitor_config.enabled = false`.
   - **Build needs `--dangerouslyUseUnsupportedNextVersion` (since 2026-10-22):** OpenNext refuses Next.js 15.5.25 as past its support window, so `npm run cf:deploy` stops. Run `npx opennextjs-cloudflare build --dangerouslyUseUnsupportedNextVersion && npx opennextjs-cloudflare deploy` until Next.js is upgraded.
   - **Email needs `SMTP_PASS`** (a Google app password for umerfarooqsqa@gmail.com). Until it is set, `POST /api/email/dispatch` answers "SMTP_USER / SMTP_PASS not set" and emails wait in `email_outbox`. The SMTP values come from `.env.local`, baked in at build (see the secrets issue below), so set it there and redeploy (a `wrangler secret` may lose to the empty baked value).
 - **Stop `npm run dev` and delete `.next` before building.** A running `next dev --turbopack` leaves Turbopack output in `.next`, and

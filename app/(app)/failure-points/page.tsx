@@ -24,7 +24,23 @@ export default async function FailurePointsPage() {
   const project = await findKineticProject(supabase);
   let versions: string[] = [];
   let filed: { key: string; id: string; status: string }[] = [];
+  const live: Record<string, number> = {};
   if (project) {
+    // House Monitor (0083): where each failure point is open and still true right now
+    const { data: cards } = await supabase
+      .from("app_warnings")
+      .select("data")
+      .eq("project_id", project.id)
+      .like("source", "house:%")
+      .eq("status", "open")
+      .eq("active", true);
+    const seen = new Set<string>();
+    for (const c of cards ?? []) {
+      const d = (c.data ?? {}) as { fp_id?: string; house_id?: string };
+      if (!d.fp_id || !d.house_id || seen.has(`${d.fp_id}|${d.house_id}`)) continue;
+      seen.add(`${d.fp_id}|${d.house_id}`);
+      live[d.fp_id] = (live[d.fp_id] ?? 0) + 1;
+    }
     const [{ data: rel }, { data: bugs }] = await Promise.all([
       supabase.from("releases").select("version").eq("project_id", project.id).order("version", { ascending: false }),
       supabase.from("bugs").select("id, status, automation_key").eq("project_id", project.id).like("automation_key", "fp:%"),
@@ -46,6 +62,7 @@ export default async function FailurePointsPage() {
         filed={filed}
         canFile={canCreateBugs(level)}
         canCreateProject={canManageProjects(level)}
+        live={live}
       />
     </div>
   );

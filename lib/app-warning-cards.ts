@@ -13,7 +13,8 @@ import { warningLevel, type WarningLevel } from "@/lib/monitor/levels";
  */
 export async function loadWarningCards(
   supabase: SupabaseClient<Database>,
-  opts: { userId: string; projectId?: string; sources?: string[] },
+  /** houses (0083): "only" the House Monitor's cards (source house:...), "exclude" them, or both (default) */
+  opts: { userId: string; projectId?: string; sources?: string[]; houses?: "only" | "exclude" },
 ): Promise<{ items: AppWarningItem[]; apps: Record<string, AppVersions>; emailPrefs: Partial<Record<WarningLevel, boolean>> }> {
   let query = supabase
     .from("app_warnings")
@@ -23,6 +24,8 @@ export async function loadWarningCards(
     .eq("status", "open");
   if (opts.projectId) query = query.eq("project_id", opts.projectId);
   if (opts.sources) query = query.in("source", opts.sources);
+  if (opts.houses === "only") query = query.like("source", "house:%");
+  if (opts.houses === "exclude") query = query.not("source", "like", "house:%");
   const { data: warningRows } = await query.order("last_seen_at", { ascending: false }).limit(500);
   const appWarnings: AppWarningItem[] = [...(warningRows ?? [])]
     .sort((a, b) => (a.projects?.name ?? "").localeCompare(b.projects?.name ?? ""))

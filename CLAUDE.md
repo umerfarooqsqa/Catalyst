@@ -157,6 +157,33 @@ rewrite.
     - the automation route answers 401 without or with a wrong secret, 400 for an unknown ID or a bad version, and 409 while the project doesn't exist (nothing written).
   - **Not checked signed in or by eye** (no portal login on the build PC).
 
+### House Monitor: live failure points from each Kinetic house (2026-12-02, migration 0083 and the seed applied 2026-12-02 in the SQL editor: 84 entries, 34 rules, cron job scheduled; deployed `da76d3d0`)
+- **What:** the user asked to monitor "firewall, disconnections on clients machine and all failure points that needs constant monitoring just like crashalytics does". Each house runs kinetic-mainserver `ops/monitor/House-Monitor.ps1`: a Scheduled Task every minute, pushing every 2 minutes. It sends readings (the `monitorSignals` in the catalog) to `POST /api/automation/house` with its own key, in header `x-house-key`. Only the key's sha256 is stored in `houses.key_hash`; the key is made in `app/(app)/house-health/actions.ts` and shown once.
+- **Rules run in Postgres** (`house_ingest`), not in the Worker. The route must not import the catalog (10 ms CPU on the free plan). The catalog's `monitor` rules live in `house_rules` / `fp_catalog`, loaded by `supabase/seed/fp_catalog_load.sql`. `scripts/sync-failure-points.mjs` writes that file: **run it in the SQL editor after 0083 and after every catalog change.**
+  - A null reading means "not collected": the rule keeps its state.
+  - `house.*` signals are worked out by the server, never taken from the agent.
+- **Cards** go through `app_warnings_sync`, with sources `house:<id>`, `house:<id>:silent` and `house:<id>:deploy`, and kinds `house_s1`..`house_s4`.
+  - Fingerprint `fp:<FP>:<house id>`.
+  - S1 is red and waits for a person; S2–S4 are amber and close themselves.
+  - Levels `houses` (S1/S2, bell and email) and `houses_other` (S3/S4) are in `lib/monitor/levels.ts` and `app_warning_category`; **keep the two in step**.
+  - `app_warning_notify` sends house cards to **QA/admin** (role level admin or manager, platform null), not App health, and links them to `/house-health/<id>`.
+- **S1 files a bug** (`house_file_bug`, from the 0065/0066 trigger, which now checks for a house branch first). It uses the Failure points page's key `fp:<id>|<version>|<house>`, so the page, the QA Console and the monitor share one bug, and a comeback reopens it.
+- **Silence:** pg_cron `catalyst-house-monitor` runs every 2 minutes (`house_monitor_sweep`). No push for `silent_minutes` (6) raises FP-MS-19: S1 in market hours if FIX was last seen down, S2 in market hours, S3 outside. The sweep also rolls samples into `house_history` (hourly, kept 90 days) and deletes `house_samples` older than 48 h.
+  - Market hours live in `house_monitor_config`. The default is Mon–Fri 09:00–16:00 Asia/Karachi, **NOT VERIFIED**.
+- **UI:**
+  - `/house-health`: list, Add house, New key, Revoke.
+  - `/house-health/[houseId]`: cards, 24 h and 30-day strips (`components/HouseTimeline.tsx`), newest readings.
+  - Sidebar → Testing → House health.
+  - My Queue shows house cards to QA/admin: `loadWarningCards` with `houses: "only" | "exclude"`, and the `AppWarningsSection` `scope` prop.
+  - Failure points shows "Live on N houses".
+  - Who sees it: `canSeeFailurePoints` (`user_platform()` null), the same as RLS on `houses`. `houses.key_hash` is never granted to `authenticated`.
+- **Agent routes:** `GET /api/automation/house/rules` gives the ErrorLogs signatures. The agent counts them on the house; log text never leaves the house.
+- **Tested (2026-12-02):**
+  - `supabase/tests/0083_house_monitor.test.mjs` passes 66 checks on PGlite, using the real 0060/0062/0075 functions and the real catalog.
+  - tsc and `next build` pass.
+  - The agent was run against a fake MainServer and a fake portal: the allowlist held, the backlog went in batches of 50, an incident was sent once, and the dialog was detected.
+  - Live: routes answer 401 as expected; warm push CPU 6–11 ms, which is at the free plan's 10 ms edge (deploy log). **Not done:** and the QA-box pilot. Docs: cats-infra `decisions/2026-12-02-house-monitor-pushes-to-catalyst.md`, `runbooks/add-a-house-to-monitoring.md`.
+
 ### Project developer + My Queue actions (2026-09-29, migration 0035; applied and deployed as `80ca7b9a-418c-41e9-9cba-8ed653c51efa`, rollback `npx wrangler rollback 00db2094-2ea6-4832-a887-f4fcfa5c5108`)
 - **"Project developer"** bar on the Bugs page (QA/admin pick one; others see the name). It calls `assign_project_developer(project, developer)`, a SECURITY INVOKER function that is QA/admin only. It:
   - sets `projects.assigned_developer_id`;
