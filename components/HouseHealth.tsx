@@ -2,15 +2,16 @@
 
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import { Badge, Button, Card, EmptyState, Input, Label } from "@/components/ui";
+import { Badge, Button, Card, EmptyState } from "@/components/ui";
 import LocalTime from "@/components/LocalTime";
-import { addHouse, rekeyHouse, revokeHouse } from "@/app/(app)/house-health/actions";
+import { approveHouse, rejectHouse, revokeHouse } from "@/app/(app)/house-health/actions";
 import { STATUS_LABEL, houseStatus, reading, type HouseRow, type HouseStatus } from "@/lib/house-monitor";
 
 type HouseCard = { id: string; house_id: string; severity: string; title: string };
 
 const STATUS_TONE: Record<HouseStatus, "slate" | "green" | "amber" | "red" | "violet" | "blue"> = {
   revoked: "slate",
+  approval: "amber",
   never: "blue",
   silent: "violet",
   critical: "red",
@@ -18,103 +19,54 @@ const STATUS_TONE: Record<HouseStatus, "slate" | "green" | "amber" | "red" | "vi
   ok: "green",
 };
 
-/** The key, once, with what to run on the house. */
-function KeyReveal({ name, keyText, onDone }: { name: string; keyText: string; onDone: () => void }) {
-  const [copied, setCopied] = useState(false);
+/** Houses whose agent asked to be monitored. Approving makes the key the agent made itself the house's key. */
+function Approvals({ houses }: { houses: HouseRow[] }) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, start] = useTransition();
+  if (!houses.length) return null;
+  const act = (fn: (id: string) => Promise<{ error?: string }>, id: string) =>
+    start(async () => {
+      setError(null);
+      const r = await fn(id);
+      if (r.error) setError(r.error);
+    });
   return (
-    <Card className="mb-4 border-amber-300 bg-amber-50 p-4 text-sm">
-      <p className="font-semibold text-amber-900">Key for {name}: shown once</p>
-      <p className="mt-1 text-amber-900">
-        Copy it now. Catalyst keeps only its fingerprint, so it can&apos;t be shown again (make a new key if it is lost).
-        It can only send readings for this house.
+    <Card className="mb-4 border-amber-300 bg-amber-50 p-3 text-sm">
+      <p className="font-semibold text-amber-900">Waiting for approval</p>
+      <p className="mt-1 text-xs text-amber-900">
+        The House Monitor was installed on these PCs and asked to report. Approve the ones Muhib installed; until then their readings wait on
+        the PC. Reject anything you don&apos;t recognise.
       </p>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <code className="break-all rounded border border-amber-300 bg-white px-2 py-1 text-xs">{keyText}</code>
-        <Button
-          variant="secondary"
-          onClick={() => {
-            navigator.clipboard.writeText(keyText).then(() => setCopied(true), () => setCopied(false));
-          }}
-        >
-          {copied ? "Copied" : "Copy key"}
-        </Button>
-      </div>
-      <p className="mt-3 font-medium text-amber-900">On the house, signed in as the Windows user that runs MainServer:</p>
-      <pre className="mt-1 overflow-x-auto rounded border border-amber-200 bg-white p-2 text-xs">{`cd <MainServer repo>\\ops\\monitor
-powershell -ExecutionPolicy Bypass -File .\\Install-HouseMonitor.ps1 -SaveKey    # paste the key when asked
-powershell -ExecutionPolicy Bypass -File .\\Install-HouseMonitor.ps1 -Test       # one sample, nothing sent
-powershell -ExecutionPolicy Bypass -File .\\Install-HouseMonitor.ps1 -Install`}</pre>
-      <p className="mt-2 text-xs text-amber-900">
-        Needs outbound HTTPS (443) to catalyst, and MetricsHttpEnabled=true in PipelineConfig.txt for the FIX, branch and MSMQ readings.
-        Runbook: cats-infra runbooks/add-a-house-to-monitoring.md.
-      </p>
-      <div className="mt-3">
-        <Button variant="secondary" onClick={onDone}>
-          I&apos;ve saved it
-        </Button>
-      </div>
+      <ul className="mt-2 divide-y divide-amber-200">
+        {houses.map((h) => (
+          <li key={h.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+            <span className="font-medium text-slate-900">{h.name}</span>
+            <span className="text-xs text-slate-600">
+              {h.enrolled && !h.approved_at ? "new house" : h.last_seen_at ? "reinstalled: replaces its current PC" : "registered house"}
+              {h.pending_host ? <> · PC {h.pending_host}</> : null} · asked <LocalTime value={h.pending_at} />
+            </span>
+            <span className="ml-auto flex gap-2">
+              <Button disabled={busy} onClick={() => act(approveHouse, h.id)}>
+                Approve
+              </Button>
+              <Button variant="secondary" disabled={busy} onClick={() => act(rejectHouse, h.id)}>
+                Reject
+              </Button>
+            </span>
+          </li>
+        ))}
+      </ul>
+      {error ? <p className="mt-1 text-xs text-red-700">{error}</p> : null}
     </Card>
   );
 }
 
-function AddHouse({ onKey }: { onKey: (name: string, key: string) => void }) {
-  const [name, setName] = useState("");
-  const [user, setUser] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [pending, start] = useTransition();
-  return (
-    <form
-      className="flex flex-wrap items-end gap-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        setError(null);
-        start(async () => {
-          const r = await addHouse(name, user);
-          if (r.error || !r.key) setError(r.error ?? "Could not add the house.");
-          else {
-            onKey(name.trim(), r.key);
-            setName("");
-            setUser("");
-          }
-        });
-      }}
-    >
-      <div>
-        <Label htmlFor="house-name">House</Label>
-        <Input id="house-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. QA box" maxLength={80} required />
-      </div>
-      <div>
-        <Label htmlFor="house-user">Windows user that runs MainServer (optional)</Label>
-        <Input id="house-user" value={user} onChange={(e) => setUser(e.target.value)} placeholder="checked against the process owner" maxLength={80} />
-      </div>
-      <Button type="submit" disabled={pending || !name.trim()}>
-        {pending ? "Adding…" : "Add house"}
-      </Button>
-      {error ? <p className="w-full text-sm text-red-700">{error}</p> : null}
-    </form>
-  );
-}
-
-function HouseActions({ h, onKey }: { h: HouseRow; onKey: (name: string, key: string) => void }) {
+function HouseActions({ h }: { h: HouseRow }) {
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
-      <button
-        type="button"
-        disabled={pending}
-        className="font-medium text-slate-600 hover:underline disabled:opacity-50"
-        onClick={() =>
-          start(async () => {
-            const r = await rekeyHouse(h.id);
-            if (r.error || !r.key) setError(r.error ?? "Could not make a key.");
-            else onKey(h.name, r.key);
-          })
-        }
-      >
-        New key
-      </button>
       {h.revoked_at ? null : confirm ? (
         <>
           <button
@@ -160,13 +112,12 @@ export default function HouseHealth({
   rulesVersion: string | null;
   silentMinutes: number;
 }) {
-  const [shown, setShown] = useState<{ name: string; key: string } | null>(null);
   const now = Date.now();
   const rows = houses.map((h) => {
     const open = cards.filter((c) => c.house_id === h.id);
     return { h, open, status: houseStatus(h, open, now) };
   });
-  const order: HouseStatus[] = ["silent", "critical", "warning", "never", "ok", "revoked"];
+  const order: HouseStatus[] = ["silent", "critical", "warning", "approval", "never", "ok", "revoked"];
   rows.sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || a.h.name.localeCompare(b.h.name));
 
   return (
@@ -181,15 +132,17 @@ export default function HouseHealth({
           The failure-point rules are not loaded, so houses report but nothing is raised. Run supabase/seed/fp_catalog_load.sql in the SQL editor.
         </Card>
       ) : null}
-      {shown ? <KeyReveal name={shown.name} keyText={shown.key} onDone={() => setShown(null)} /> : null}
-      {canManage && hasProject ? (
-        <Card className="mb-4 p-3">
-          <AddHouse onKey={(name, key) => setShown({ name, key })} />
+      {canManage ? <Approvals houses={houses.filter((h) => h.pending_at)} /> : null}
+      {canManage ? (
+        <Card className="mb-4 p-3 text-xs text-slate-600">
+          <span className="font-medium text-slate-800">Adding a house:</span> on the house, signed in as the Windows user that runs MainServer, run{" "}
+          <code className="rounded bg-slate-100 px-1">Setup-House.ps1 -House &quot;&lt;name&gt;&quot;</code> from kinetic-mainserver{" "}
+          <code className="rounded bg-slate-100 px-1">ops\monitor</code>. It appears above for approval within a minute. No key to copy.
         </Card>
       ) : null}
 
       {rows.length === 0 ? (
-        <EmptyState title="No houses yet">Add a house, then install the House Monitor on it with the key it gets.</EmptyState>
+        <EmptyState title="No houses yet">Install the House Monitor on a house (Setup-House.ps1); it asks to be approved here.</EmptyState>
       ) : (
         <Card className="overflow-x-auto">
           <table className="w-full min-w-[900px] text-left text-sm">
@@ -239,7 +192,7 @@ export default function HouseHealth({
                     <td className="px-3 py-2 text-xs">{h.agent_version ?? "?"}</td>
                     {canManage ? (
                       <td className="px-3 py-2">
-                        <HouseActions h={h} onKey={(name, key) => setShown({ name, key })} />
+                        <HouseActions h={h} />
                       </td>
                     ) : null}
                   </tr>

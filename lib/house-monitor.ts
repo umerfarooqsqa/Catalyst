@@ -1,7 +1,9 @@
 /**
  * House Monitor (migration 0083, 2026-12-02): each Kinetic house runs
  * kinetic-mainserver ops/monitor/House-Monitor.ps1, which pushes samples to POST /api/automation/house
- * with its own send-only key. Only the key's sha256 is stored (houses.key_hash); the key is shown once.
+ * with its own send-only key. Since 0084 (2026-12-03) the agent makes that key itself and enrols with only
+ * its sha256 (POST /api/automation/house/enrol); QA or an admin approves the house on House health.
+ * No person ever sees or copies a key.
  * Keep this file free of the failure-point catalog: the ingest route must stay under the Workers
  * free plan's 10 ms CPU, and the rules run in Postgres (house_ingest).
  */
@@ -9,20 +11,10 @@
 /** hm_ + 32 random bytes, base64url (43 characters). */
 export const HOUSE_KEY_RE = /^hm_[A-Za-z0-9_-]{43}$/;
 
-export function newHouseKey(): string {
-  const b = new Uint8Array(32);
-  crypto.getRandomValues(b);
-  const s = btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  return `hm_${s}`;
-}
-
 export async function hashHouseKey(key: string): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
   return Array.from(new Uint8Array(d), (x) => x.toString(16).padStart(2, "0")).join("");
 }
-
-/** What a person sees to recognise a key later (never enough to use it). */
-export const houseKeyPrefix = (key: string) => key.slice(0, 7);
 
 /** How often the agent samples and pushes; the portal calls a house silent after silent_minutes (6). */
 export const HOUSE_CADENCE = { sampleSeconds: 60, pushSeconds: 120, batchMax: 50 } as const;
@@ -46,17 +38,24 @@ export type HouseRow = {
   clock_offset_ms: number | null;
   dropped_samples: number;
   silent_since: string | null;
+  /** 0084: an agent asked to be approved with a new key (shown on House health with Approve / Reject). */
+  pending_key_prefix: string | null;
+  pending_host: string | null;
+  pending_at: string | null;
+  enrolled: boolean;
+  approved_at: string | null;
 };
 
 export const HOUSE_COLUMNS =
-  "id, name, key_prefix, expected_user, created_at, revoked_at, last_seen_at, last_sample_at, last_state, agent_version, mainserver_version, host, clock_offset_ms, dropped_samples, silent_since";
+  "id, name, key_prefix, expected_user, created_at, revoked_at, last_seen_at, last_sample_at, last_state, agent_version, mainserver_version, host, clock_offset_ms, dropped_samples, silent_since, pending_key_prefix, pending_host, pending_at, enrolled, approved_at";
 
 /** Same as house_monitor_config.silent_minutes (default 6): the sweep raises FP-MS-19 after it. */
 export const SILENT_MINUTES = 6;
 
-export type HouseStatus = "revoked" | "never" | "silent" | "critical" | "warning" | "ok";
+export type HouseStatus = "revoked" | "approval" | "never" | "silent" | "critical" | "warning" | "ok";
 
 export function houseStatus(h: HouseRow, cards: { severity: string }[], now = Date.now()): HouseStatus {
+  if (h.pending_at && (h.revoked_at || !h.last_seen_at)) return "approval";
   if (h.revoked_at) return "revoked";
   if (!h.last_seen_at) return "never";
   if (h.silent_since || now - new Date(h.last_seen_at).getTime() > SILENT_MINUTES * 60_000) return "silent";
@@ -67,7 +66,8 @@ export function houseStatus(h: HouseRow, cards: { severity: string }[], now = Da
 
 export const STATUS_LABEL: Record<HouseStatus, string> = {
   revoked: "Revoked",
-  never: "Waiting for first push",
+  approval: "Waiting for approval",
+  never: "Not installed yet",
   silent: "Not reporting",
   critical: "Critical",
   warning: "Warning",

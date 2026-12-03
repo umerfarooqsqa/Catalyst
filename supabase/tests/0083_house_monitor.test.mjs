@@ -280,5 +280,58 @@ ok(!(await card("FP-MS-19", ":silent"))?.active, "a revoked house is never 'not 
 await as(QA, () => db.query(`select public.house_rekey($1, $2, 'hm_bbbb')`, [HID, KEY2]));
 ok((await ingest([sample(0.1, HEALTHY)], META, KEY2)).ok, "a new key brings it back");
 
+// 0084: houses enrol themselves, QA approves -----------------------------------------------------
+console.log("\n0084 house enrolment");
+const sql84 = readFileSync(path.join(MIGS, "0084_house_enrol.sql"), "utf8");
+await db.exec(sql84);
+await db.exec(sql84);
+ok(true, "0084 applies twice");
+const K3 = "c".repeat(64), K4 = "d".repeat(64), K5 = "e".repeat(64);
+const enrol = async (name, key, host = "HOUSE-PC") =>
+  (await one(`select public.house_enrol($1, $2, 'hm_test', $3) r`, [name, key, host])).r;
+await as(QA, () => refused(() => db.query(`select public.house_enrol('x', $1, 'hm_x', 'PC')`, [K3]), "only the service role enrols"));
+ok((await enrol("", K3)).status === "bad" && (await enrol("Alpha", "nothex")).status === "bad", "bad name or hash refused");
+
+let e = await enrol(" Alpha ", K3);
+ok(e.status === "pending" && e.known === false, "a new house enrols as pending (not known)");
+const AID = (await one(`select id from public.houses where name = 'Alpha'`)).id;
+ok((await ingest([sample(0.1, HEALTHY)], META, K3)).error === "unknown_key", "a pending house can't push");
+const before = (await one(`select pending_at from public.houses where id = $1`, [AID])).pending_at;
+ok((await enrol("alpha", K3)).status === "pending"
+   && +(await one(`select pending_at from public.houses where id = $1`, [AID])).pending_at === +before, "enrolling again changes nothing");
+const seen = await as(QA, () => one(`select pending_key_prefix, pending_host, enrolled, approved_at from public.houses where id = $1`, [AID]));
+ok(seen.pending_host === "HOUSE-PC" && seen.enrolled === true && seen.approved_at === null, "QA sees who is waiting");
+await as(QA, () => refused(() => db.query(`select pending_key_hash from public.houses`), "nobody reads the pending hash"));
+await as(DEV, () => refused(() => db.query(`select public.house_approve($1)`, [AID]), "a developer can't approve"));
+await as(QA, () => db.query(`select public.house_approve($1)`, [AID]));
+ok((await ingest([sample(0.1, HEALTHY)], META, K3)).ok, "approved: the house's own key pushes");
+ok((await enrol("Alpha", K3)).status === "active", "enrol after approval says active");
+await as(QA, () => refused(() => db.query(`select public.house_approve($1)`, [AID]), "nothing left to approve"));
+ok((await enrol("Beta", K3)).status === "key_in_use", "one key can't enrol a second house");
+
+e = await enrol("QA BOX", K4, "NEW-PC");
+ok(e.status === "pending" && e.known === true, "a known house (any case) waits with the new key");
+ok((await ingest([sample(0.05, HEALTHY)], META, KEY2)).ok, "its old key works until approval");
+await as(ADMIN, () => db.query(`select public.house_approve($1)`, [HID]));
+ok((await one(`select host from public.houses where id = $1`, [HID])).host === "NEW-PC", "approval records the new PC");
+ok((await ingest([sample(0.04, HEALTHY)], META, K4)).ok && (await ingest([sample(0.03, HEALTHY)], META, KEY2)).error === "unknown_key",
+   "approval swaps the key: new works, old refused");
+
+await enrol("Typo house", K5);
+const TID = (await one(`select id from public.houses where name = 'Typo house'`)).id;
+await as(QA, () => db.query(`select public.house_reject($1)`, [TID]));
+ok(!(await one(`select id from public.houses where id = $1`, [TID])), "rejecting a new house removes it");
+await enrol("Alpha", K5);
+await as(QA, () => db.query(`select public.house_reject($1)`, [AID]));
+const a2 = await one(`select pending_key_hash, revoked_at from public.houses where id = $1`, [AID]);
+ok(a2 && a2.pending_key_hash === null && (await ingest([sample(0.02, HEALTHY)], META, K3)).ok, "rejecting on a known house keeps it and its key");
+await as(QA, () => db.query(`select public.house_revoke($1)`, [AID]));
+ok((await enrol("Alpha", K3)).status === "revoked", "a revoked key says revoked");
+
+const hex = (i) => i.toString(16).padStart(64, "0");
+let busy = null;
+for (let i = 1; i <= 40 && !busy; i++) { const r = await enrol(`Flood ${i}`, hex(i)); if (r.status === "busy") busy = i; }
+ok(busy !== null && busy <= 31, `a flood is cut off (busy at request ${busy})`);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

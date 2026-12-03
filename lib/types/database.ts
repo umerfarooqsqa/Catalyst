@@ -808,6 +808,12 @@ export type Database = {
           clock_offset_ms: number | null
           dropped_samples: number
           silent_since: string | null
+          pending_key_hash: string | null
+          pending_key_prefix: string | null
+          pending_host: string | null
+          pending_at: string | null
+          enrolled: boolean
+          approved_at: string | null
         }
         Insert: {
           id?: string
@@ -829,6 +835,12 @@ export type Database = {
           clock_offset_ms?: number | null
           dropped_samples?: number
           silent_since?: string | null
+          pending_key_hash?: string | null
+          pending_key_prefix?: string | null
+          pending_host?: string | null
+          pending_at?: string | null
+          enrolled?: boolean
+          approved_at?: string | null
         }
         Update: {
           id?: string
@@ -850,6 +862,12 @@ export type Database = {
           clock_offset_ms?: number | null
           dropped_samples?: number
           silent_since?: string | null
+          pending_key_hash?: string | null
+          pending_key_prefix?: string | null
+          pending_host?: string | null
+          pending_at?: string | null
+          enrolled?: boolean
+          approved_at?: string | null
         }
         Relationships: [
           {
@@ -2663,6 +2681,9 @@ export type Database = {
       house_create: { Args: { p_name: string; p_expected_user: string | null; p_key_hash: string; p_key_prefix: string }; Returns: string }
       house_rekey: { Args: { p_id: string; p_key_hash: string; p_key_prefix: string }; Returns: undefined }
       house_revoke: { Args: { p_id: string }; Returns: undefined }
+      house_approve: { Args: { p_id: string }; Returns: undefined }
+      house_reject: { Args: { p_id: string }; Returns: undefined }
+      house_enrol: { Args: { p_name: string; p_key_hash: string; p_key_prefix: string; p_host: string }; Returns: Json }
       house_monitor_sweep: { Args: Record<string, never>; Returns: Json }
       fp_catalog_load: { Args: { p: Json }; Returns: Json }
       house_timeline: {

@@ -158,7 +158,14 @@ rewrite.
   - **Not checked signed in or by eye** (no portal login on the build PC).
 
 ### House Monitor: live failure points from each Kinetic house (2026-12-02, migration 0083 and the seed applied 2026-12-02 in the SQL editor: 84 entries, 34 rules, cron job scheduled; deployed `da76d3d0`)
-- **What:** the user asked to monitor "firewall, disconnections on clients machine and all failure points that needs constant monitoring just like crashalytics does". Each house runs kinetic-mainserver `ops/monitor/House-Monitor.ps1`: a Scheduled Task every minute, pushing every 2 minutes. It sends readings (the `monitorSignals` in the catalog) to `POST /api/automation/house` with its own key, in header `x-house-key`. Only the key's sha256 is stored in `houses.key_hash`; the key is made in `app/(app)/house-health/actions.ts` and shown once.
+- **What:** the user asked to monitor "firewall, disconnections on clients machine and all failure points that needs constant monitoring just like crashalytics does". Each house runs kinetic-mainserver `ops/monitor/House-Monitor.ps1`: a Scheduled Task every minute, pushing every 2 minutes. It sends readings (the `monitorSignals` in the catalog) to `POST /api/automation/house` with its own key, in header `x-house-key`. Only the key's sha256 is stored in `houses.key_hash`.
+- **Keys: nobody handles one (migration 0084, 2026-12-03, the user asked to remove the key system; applied 2026-12-03, deployed `8e887901`).**
+  - The agent makes its own key on its first run (DPAPI on the house) and sends only its sha256, with the house name, to `POST /api/automation/house/enrol` (`house_enrol`, service_role). The hash waits in `houses.pending_key_hash`.
+  - QA or an admin presses **Approve** on House health (`house_approve`: the pending hash becomes `key_hash`) or **Reject** (`house_reject`: a never-approved new house is deleted; on a known house the request is dropped).
+  - Until approval, pushes get 401 and the agent keeps its samples, retrying every 5 minutes.
+  - A stranger can only add a pending entry (30 an hour, 50 unapproved houses at most).
+  - The 17 keys made on 2026-12-02 by the old Add house / New key buttons were retired when 0084 was applied (2026-12-03). The UI for making keys is gone. `house_create`/`house_rekey` remain in the database but are unused.
+  - 0084 tests run at the end of `supabase/tests/0083_house_monitor.test.mjs`: 87/87 on 2026-12-03.
 - **Rules run in Postgres** (`house_ingest`), not in the Worker. The route must not import the catalog (10 ms CPU on the free plan). The catalog's `monitor` rules live in `house_rules` / `fp_catalog`, loaded by `supabase/seed/fp_catalog_load.sql`. `scripts/sync-failure-points.mjs` writes that file: **run it in the SQL editor after 0083 and after every catalog change.**
   - A null reading means "not collected": the rule keeps its state.
   - `house.*` signals are worked out by the server, never taken from the agent.
@@ -171,7 +178,7 @@ rewrite.
 - **Silence:** pg_cron `catalyst-house-monitor` runs every 2 minutes (`house_monitor_sweep`). No push for `silent_minutes` (6) raises FP-MS-19: S1 in market hours if FIX was last seen down, S2 in market hours, S3 outside. The sweep also rolls samples into `house_history` (hourly, kept 90 days) and deletes `house_samples` older than 48 h.
   - Market hours live in `house_monitor_config`. The default is Mon–Fri 09:00–16:00 Asia/Karachi, **NOT VERIFIED**.
 - **UI:**
-  - `/house-health`: list, Add house, New key, Revoke.
+  - `/house-health`: list, Waiting for approval (Approve / Reject), Revoke.
   - `/house-health/[houseId]`: cards, 24 h and 30-day strips (`components/HouseTimeline.tsx`), newest readings.
   - Sidebar → Testing → House health.
   - My Queue shows house cards to QA/admin: `loadWarningCards` with `houses: "only" | "exclude"`, and the `AppWarningsSection` `scope` prop.

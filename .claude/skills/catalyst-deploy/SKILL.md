@@ -117,6 +117,19 @@ Live at `https://catalyst.umerfarooqsqa.workers.dev` (worker `catalyst`). Deploy
       - **At the free plan's 10 ms edge.** A real push carries 1–2 samples; a 50-sample backlog after an outage parses about 75 KB and isn't measured yet. Watch it in the QA-box pilot.
     - Not checked signed in.
     - Rollback: `npx wrangler rollback 5daff6af-2d17-45fa-b9d6-1067a0d259f6`. 0083 stays; the old build ignores it. To stop the sweep, set `house_monitor_config.enabled = false`.
+  - Deployed 2026-12-03 as `8e887901-ea55-451d-b01c-33284cce4982`. The user ran the build and deploy from the prompt.
+    - **What it ships:** **keyless house enrolment** (the user asked to remove the key system):
+      - `POST /api/automation/house/enrol`;
+      - House health's "Waiting for approval" panel with Approve / Reject;
+      - the Add house / New key / shown-once key UI is removed.
+    - **Migration 0084 first:** applied in the SQL editor through Chrome, with Supabase's destructive-operation warning confirmed (`house_reject` deletes). In the same run, a one-off update retired the 17 keys made on 2026-12-02 (`key_prefix` now `-`); an old key then got 401 from the rules route.
+    - **Checked live, signed in as Admin:**
+      - the enrol route answers 400 to an empty body;
+      - a dummy house enrolled as `pending` (twice, idempotent), and its key's push got 401;
+      - it showed under Waiting for approval as "new house · PC TEST-PC";
+      - Reject removed it;
+      - the 17 houses show "Not installed yet".
+    - Rollback: `npx wrangler rollback da76d3d0-539e-472e-b43c-2b02c5c5ff12`. 0084 stays. The old build ignores the new columns, but it shows New key again, which would make a hand-copied key.
   - **Build needs `--dangerouslyUseUnsupportedNextVersion` (since 2026-10-22):** OpenNext refuses Next.js 15.5.25 as past its support window, so `npm run cf:deploy` stops. Run `npx opennextjs-cloudflare build --dangerouslyUseUnsupportedNextVersion && npx opennextjs-cloudflare deploy` until Next.js is upgraded.
   - **Email needs `SMTP_PASS`** (a Google app password for umerfarooqsqa@gmail.com). Until it is set, `POST /api/email/dispatch` answers "SMTP_USER / SMTP_PASS not set" and emails wait in `email_outbox`. The SMTP values come from `.env.local`, baked in at build (see the secrets issue below), so set it there and redeploy (a `wrangler secret` may lose to the empty baked value).
 - **Stop `npm run dev` and delete `.next` before building.** A running `next dev --turbopack` leaves Turbopack output in `.next`, and

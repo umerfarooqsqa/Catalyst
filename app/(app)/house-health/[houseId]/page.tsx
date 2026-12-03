@@ -20,6 +20,7 @@ const ROWS = [
 ];
 const TONE: Record<HouseStatus, "slate" | "green" | "amber" | "red" | "violet" | "blue"> = {
   revoked: "slate",
+  approval: "amber",
   never: "blue",
   silent: "violet",
   critical: "red",
